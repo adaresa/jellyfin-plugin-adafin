@@ -5,7 +5,8 @@
  *
  *  - a hook library, or a folder in one (home tile, drawer entry, library page): the page's library;
  *  - a series folder: the page's series; a chapter's detail page (Continue Reading, search): the page's reader;
- *  - Read, Resume or Play on a chapter (detail page, cards, menus): the page's reader.
+ *  - Read, Resume or Play on a chapter (detail page, cards, menus): the page's reader;
+ *  - a Manhwa button in Jellyfin web's header, for users who can see a hook library: the page's library.
  *
  * The plugin decides which items are manhwa (adafin/v1/web/locate/{id}); anything it does not know, and any
  * failure, stays Jellyfin web's. In a browser tab the page replaces Jellyfin web; in Jellyfin's apps and an
@@ -459,10 +460,67 @@
         }
     }
 
+    // --- The header button -----------------------------------------------------------------------------------
+
+    // Whether the signed-in user can see a hook library: asked once per user, through their Books views.
+    const HEADER_ID = 'adafinWebHeaderButton';
+    let headerUser = null;
+    let headerShown = false;
+
+    async function seesHookLibrary() {
+        const api = apiClient();
+        const url = api.getUrl('UserViews', { userId: api.getCurrentUserId() });
+        const response = await fetch(url, { headers: authHeaders(), cache: 'no-cache' });
+        if (!response.ok) throw new Error(`HTTP ${response.status} for views`);
+        const views = ((await response.json()).Items || []).filter((view) => view.CollectionType === 'books');
+        for (const view of views) {
+            const location = await locate(view.Id);
+            if (location && location.view === 'library') return true;
+        }
+        return false;
+    }
+
+    /**
+     * Keeps the button in the header, beside Jellyfin's own (before SyncPlay), as one of them: same element, classes
+     * and icon font. Checked with the address, a few times a second, so a header drawn again gets it back.
+     */
+    function headerButton() {
+        const user = signedIn() ? apiClient().getCurrentUserId() : null;
+        if (user !== headerUser) {
+            headerUser = user;
+            headerShown = false;
+            if (user) {
+                seesHookLibrary().then((sees) => {
+                    if (headerUser === user) headerShown = sees;
+                    headerButton();
+                }, (error) => warn('could not check for manhwa libraries:', error));
+            }
+        }
+        const existing = document.getElementById(HEADER_ID);
+        const right = document.querySelector('.skinHeader .headerRight') || document.querySelector('.headerRight');
+        if (!headerShown || !right) {
+            if (existing) existing.remove();
+            return;
+        }
+        if (existing && existing.parentElement === right) return;
+        if (existing) existing.remove();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = HEADER_ID;
+        button.setAttribute('is', 'paper-icon-button-light');
+        button.className = 'headerButton headerButtonRight paper-icon-button-light';
+        button.title = 'Manhwa';
+        button.setAttribute('aria-label', 'Manhwa');
+        button.innerHTML = '<span class="material-icons menu_book" aria-hidden="true"></span>';
+        button.addEventListener('click', () => openPage('#/', false));
+        right.insertBefore(button, right.querySelector('.headerSyncButton') || right.firstChild);
+    }
+
     // Jellyfin web moves between views with history.pushState, which no event reports: the address is checked on
     // every history event and a few times a second, rather than patching Jellyfin web's history.
     let address = location.href;
     const onAddress = () => {
+        headerButton();
         if (location.href === address) return;
         address = location.href;
         tryHook();
