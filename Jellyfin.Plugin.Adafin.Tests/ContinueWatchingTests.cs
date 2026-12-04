@@ -70,25 +70,35 @@ public sealed class ContinueWatchingTests : IDisposable
 
     private readonly List<Episode> _library = [];
     private readonly HashSet<(Guid User, Guid Episode)> _played = [];
+    private int _lookups;
+    private EventHandler<UserDataSaveEventArgs>? _saved;
+    private ContinueRule? _rule;
 
     /// <summary>The rule over the tracker, with a library of <see cref="_library"/> and per-user played state.</summary>
-    private ContinueRule Rule()
+    private ContinueRule Rule() => _rule ??= NewRule();
+
+    private ContinueRule NewRule()
     {
         var library = Proxy<ILibraryManager>.Make((method, arguments) =>
         {
-            if (method.Name != "GetItemList") throw new InvalidOperationException("Unexpected library call: " + method.Name);
+            if (method.Name != "GetItemIds") throw new InvalidOperationException("Unexpected library call: " + method.Name);
             var query = (InternalItemsQuery)arguments![0]!;
+            _lookups++;
             Assert.Equal([BaseItemKind.Episode], query.IncludeItemTypes);
+            Assert.Equal(1, query.Limit);
             return _library
-                .Where(episode => query.AncestorIds.Contains(episode.SeriesId))
+                .Where(episode => query.AncestorIds.Contains(episode.SeriesId) && !query.ExcludeItemIds.Contains(episode.Id))
                 .Where(episode => query.IsPlayed != true || _played.Contains((query.User!.Id, episode.Id)))
                 .Where(episode => query.ItemIds.Length == 0 || query.ItemIds.Contains(episode.Id))
-                .Cast<BaseItem>().ToList();
+                .Select(episode => episode.Id).Take(1).ToList();
         });
+        var userData = Proxy<IUserDataManager>.Make((method, arguments) => method.Name == "add_UserDataSaved"
+            ? _saved += (EventHandler<UserDataSaveEventArgs>)arguments![0]!
+            : throw new InvalidOperationException(method.Name));
         var users = Proxy<IUserManager>.Make((method, arguments) => method.Name == "GetUserById"
             ? new[] { _user, _otherUser }.FirstOrDefault(user => user.Id == (Guid)arguments![0]!)
             : throw new InvalidOperationException(method.Name));
-        return new ContinueRule(_tracker, library, users, NullLogger<ContinueRule>.Instance);
+        return new ContinueRule(_tracker, library, users, userData, NullLogger<ContinueRule>.Instance);
     }
 
     /// <summary>An episode of <paramref name="show"/> in the library, not started.</summary>
@@ -402,6 +412,26 @@ public sealed class ContinueWatchingTests : IDisposable
         Try(later, 30);
         Assert.Empty(Rule().Hidden(_user.Id, [Row(later)]));
         Assert.Empty(Rule().Hidden(_user.Id, [Row(earlier), Row(later)]));
+    }
+
+    [Fact]
+    public void AnAnswerIsRememberedUntilTheUsersDataChanges()
+    {
+        var show = Guid.NewGuid();
+        var finished = EpisodeOf(show);
+        var next = EpisodeOf(show);
+        Try(next, 30);
+        Assert.Equal(new HashSet<Guid> { next.Id }, Rule().Hidden(_user.Id, [Row(next)]));
+        var asked = _lookups;
+        Assert.InRange(asked, 1, 2);
+        Rule().Hidden(_user.Id, [Row(next)]);
+        Assert.Equal(asked, _lookups); // an abandoned try costs nothing on the next loads
+
+        _played.Add((_user.Id, finished.Id));
+        _saved!(null, new UserDataSaveEventArgs { UserId = _otherUser.Id, Item = finished, UserData = new() { Key = "k" } });
+        Assert.Equal(new HashSet<Guid> { next.Id }, Rule().Hidden(_user.Id, [Row(next)])); // another user's change
+        _saved!(null, new UserDataSaveEventArgs { UserId = _user.Id, Item = finished, UserData = new() { Key = "k" } });
+        Assert.Empty(Rule().Hidden(_user.Id, [Row(next)]));
     }
 
     [Fact]

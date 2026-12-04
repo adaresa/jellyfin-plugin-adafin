@@ -39,7 +39,10 @@ public sealed class ManhwaRowsTests
             items,
             item => shows && item.Type == BaseItemKind.Episode ? item.SeriesId : null,
             item => manhwa.TryGetValue(item.Id, out var series) ? series : null,
-            next ?? ((_, _) => null));
+            groups => groups
+                .Select(group => (group.Key, Card: (next ?? ((_, _) => null))(group.Key, group.Value)))
+                .Where(found => found.Card is not null)
+                .ToDictionary(found => found.Key, found => found.Card!.Value));
 
     [Fact]
     public void Continue_Watching_keeps_the_episode_played_last_of_each_show_and_every_movie()
@@ -124,11 +127,30 @@ public sealed class ManhwaRowsTests
         rows.Items[next.Id] = next;
         var run = await Resume(rows, items, start: 0, limit: 10);
         Assert.Equal([next.Id], run.Result.Items.Select(item => item.Id));
+        Assert.Equal(2, rows.Lookups);
 
         // A place in the row is used as it is.
         rows.Next[a] = new ManhwaContinue(items[1].Id, DateTime.UtcNow);
         run = await Resume(rows, items, start: 0, limit: 10);
         Assert.Same(items[1], Assert.Single(run.Result.Items));
+    }
+
+    [Fact]
+    public async Task Every_series_of_the_row_is_looked_up_together()
+    {
+        var rows = new FakeRows();
+        var items = Enumerable.Range(1, 6).Select(minutes => Item(Guid.NewGuid(), minutes)).ToArray();
+        var series = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).ToArray();
+        for (var i = 0; i < items.Length; i++) rows.Series[items[i].Id] = series[i % 3];
+        foreach (var each in series)
+        {
+            var next = new BaseItemDto { Id = Guid.NewGuid() };
+            rows.Next[each] = new ManhwaContinue(next.Id, DateTime.UtcNow);
+            rows.Items[next.Id] = next;
+        }
+        var run = await Resume(rows, items, start: 0, limit: 10);
+        Assert.Equal(3, run.Result.Items.Count);
+        Assert.Equal(2, rows.Lookups); // where they continue, then the cards not in the row
     }
 
     [Fact]
@@ -359,9 +381,19 @@ public sealed class ManhwaRowsTests
 
         public Dictionary<Guid, BaseItemDto> Items { get; } = [];
 
-        public ManhwaContinue? Continue(Guid userId, Guid seriesId) => Next.GetValueOrDefault(seriesId);
+        public int Lookups { get; private set; }
 
-        public BaseItemDto? Item(Guid userId, Guid chapterId, DtoOptions options) => Items.GetValueOrDefault(chapterId);
+        public IReadOnlyDictionary<Guid, ManhwaContinue> Continue(Guid userId, IReadOnlyCollection<Guid> seriesIds)
+        {
+            Lookups++;
+            return seriesIds.Where(Next.ContainsKey).ToDictionary(series => series, series => Next[series]);
+        }
+
+        IReadOnlyList<BaseItemDto> IManhwaRows.Items(Guid userId, IReadOnlyCollection<Guid> chapterIds, DtoOptions options)
+        {
+            Lookups++;
+            return chapterIds.Where(Items.ContainsKey).Select(id => Items[id]).ToArray();
+        }
 
         public Dictionary<Guid, Guid> Series { get; } = [];
 

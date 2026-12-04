@@ -1,8 +1,7 @@
+using System.Collections.Concurrent;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
-using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.Logging;
 
@@ -13,84 +12,102 @@ namespace Jellyfin.Plugin.Adafin.ContinueWatching;
 /// alike. The three-minute guard is for cold starts only: an entry still pending (<see cref="PlaybackTracker"/>) is
 /// left out, unless it is an episode of a show the user is already watching, which joins at once.
 /// </summary>
-public sealed class ContinueRule(PlaybackTracker tracker, ILibraryManager library, IUserManager users, ILogger<ContinueRule> logger)
+public sealed class ContinueRule
 {
+    /// <summary>How long an answer is kept at most; a change to the user's data forgets it sooner.</summary>
+    public static readonly TimeSpan Remembered = TimeSpan.FromMinutes(10);
+
+    private readonly PlaybackTracker _tracker;
+    private readonly ILibraryManager _library;
+    private readonly IUserManager _users;
+    private readonly ILogger<ContinueRule> _logger;
+    private readonly TimeProvider _clock;
+    private readonly ConcurrentDictionary<(Guid User, Guid Item, Guid Show), (DateTimeOffset At, bool Watching)> _known = new();
+
+    public ContinueRule(PlaybackTracker tracker, ILibraryManager library, IUserManager users, IUserDataManager userData,
+        ILogger<ContinueRule> logger, TimeProvider? clock = null)
+    {
+        _tracker = tracker;
+        _library = library;
+        _users = users;
+        _logger = logger;
+        _clock = clock ?? TimeProvider.System;
+        // Played state and progress (which qualifies entries) pass through user data.
+        userData.UserDataSaved += (_, saved) => Forget(saved.UserId);
+    }
+
     /// <summary>
     /// The items of <paramref name="rows"/> (an item and, for an episode, its show) to leave out of
-    /// <paramref name="userId"/>'s row. At most two library queries per call, and only when an episode is pending.
-    /// Any failure leaves nothing out.
+    /// <paramref name="userId"/>'s row. Only a pending episode can need a lookup: at most two id-only queries of one
+    /// result for its show, remembered until the user's data changes. Any failure leaves nothing out.
     /// </summary>
     public IReadOnlySet<Guid> Hidden(Guid userId, IReadOnlyList<(Guid Item, Guid? Series)> rows)
     {
         try
         {
-            return Hidden(rows, item => tracker.ShouldHide(userId, item), series => users.GetUserById(userId) is { } user
-                ? Watched(user, series)
-                : []);
+            User? user = null;
+            IReadOnlyList<Guid>? qualified = null;
+            return Hidden(rows, item => _tracker.ShouldHide(userId, item), (item, show) =>
+            {
+                var key = (userId, item, show);
+                var now = _clock.GetUtcNow();
+                if (_known.TryGetValue(key, out var known) && now - known.At < Remembered) return known.Watching;
+                user ??= _users.GetUserById(userId);
+                if (user is null) return false;
+                qualified ??= _tracker.Qualified(userId);
+                var ids = qualified.ToArray();
+                var watching = Exists(user, show, item, query => query.IsPlayed = true)
+                    || (ids.Length > 0 && Exists(user, show, item, query => query.ItemIds = ids));
+                _known[key] = (now, watching);
+                return watching;
+            });
         }
         catch (Exception error)
         {
-            logger.LogWarning("Continue Watching could not look up the shows being watched ({ErrorType}); nothing is left out.", error.GetType().Name);
+            _logger.LogWarning("Continue Watching could not look up the shows being watched ({ErrorType}); nothing is left out.", error.GetType().Name);
             return new HashSet<Guid>();
         }
     }
 
     /// <summary>
     /// The rule itself. An item <paramref name="pending"/> is left out unless it is an episode of a show the user is
-    /// already watching: one with another episode played or admitted, by <paramref name="watched"/> (the user's
-    /// played or qualified episodes of the shows asked for) or by being shown in the same row.
+    /// already watching: one with another episode shown in the same row, or, by <paramref name="watching"/>, another
+    /// episode played or qualified for the user.
     /// </summary>
     public static IReadOnlySet<Guid> Hidden(
         IReadOnlyList<(Guid Item, Guid? Series)> rows,
         Func<Guid, bool> pending,
-        Func<IReadOnlyCollection<Guid>, IEnumerable<(Guid Episode, Guid Series)>> watched)
+        Func<Guid, Guid, bool> watching)
     {
         var waiting = rows.Where(row => pending(row.Item)).ToArray();
         if (waiting.Length == 0) return new HashSet<Guid>();
-        var shows = waiting.Select(row => row.Series).OfType<Guid>().Where(series => series != Guid.Empty).ToHashSet();
-        var episodes = new Dictionary<Guid, HashSet<Guid>>();
-        void Add(Guid series, Guid episode)
-        {
-            if (!episodes.TryGetValue(series, out var known)) episodes[series] = known = new HashSet<Guid>();
-            known.Add(episode);
-        }
-        if (shows.Count > 0)
-        {
-            var waitingIds = waiting.Select(row => row.Item).ToHashSet();
-            foreach (var row in rows)
-                if (row.Series is { } series && shows.Contains(series) && !waitingIds.Contains(row.Item)) Add(series, row.Item);
-            foreach (var (episode, series) in watched(shows.Where(show => !episodes.ContainsKey(show)).ToArray()))
-                if (shows.Contains(series)) Add(series, episode);
-        }
+        var waitingIds = waiting.Select(row => row.Item).ToHashSet();
+        var shown = rows.Where(row => !waitingIds.Contains(row.Item)).Select(row => row.Series).OfType<Guid>().ToHashSet();
         return waiting
-            .Where(row => !(row.Series is { } series && episodes.TryGetValue(series, out var known) && known.Any(episode => episode != row.Item)))
+            .Where(row => row.Series is not { } show || show == Guid.Empty || !(shown.Contains(show) || watching(row.Item, show)))
             .Select(row => row.Item)
             .ToHashSet();
     }
 
-    /// <summary>The user's played episodes of <paramref name="series"/>, then those that qualified: two queries.</summary>
-    private IEnumerable<(Guid Episode, Guid Series)> Watched(User user, IReadOnlyCollection<Guid> series)
+    private void Forget(Guid user)
     {
-        if (series.Count == 0) return [];
-        var played = library.GetItemList(Episodes(user, series, query => query.IsPlayed = true));
-        var qualified = tracker.Qualified(user.Id);
-        var admitted = qualified.Count == 0
-            ? []
-            : library.GetItemList(Episodes(user, series, query => query.ItemIds = qualified.ToArray()));
-        return played.Concat(admitted).OfType<Episode>().Select(episode => (episode.Id, episode.SeriesId));
+        foreach (var key in _known.Keys)
+            if (key.User == user) _known.TryRemove(key, out _);
     }
 
-    private static InternalItemsQuery Episodes(User user, IReadOnlyCollection<Guid> series, Action<InternalItemsQuery> narrow)
+    /// <summary>Whether the user has an episode of <paramref name="show"/> other than <paramref name="item"/> that <paramref name="narrow"/> keeps.</summary>
+    private bool Exists(User user, Guid show, Guid item, Action<InternalItemsQuery> narrow)
     {
         var query = new InternalItemsQuery(user)
         {
             IncludeItemTypes = [BaseItemKind.Episode],
-            AncestorIds = series.ToArray(),
+            AncestorIds = [show],
+            ExcludeItemIds = [item],
             Recursive = true,
             IsVirtualItem = false,
-            DtoOptions = new DtoOptions(false),
+            Limit = 1,
         };
         narrow(query);
-        return query;
+        return _library.GetItemIds(query).Count > 0;
     }
 }

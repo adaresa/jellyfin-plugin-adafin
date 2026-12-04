@@ -72,6 +72,31 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
         return Source(container, books, userData.GetUserDataBatch(books, user));
     }
 
+    /// <summary>
+    /// The chapters of the series folders <paramref name="seriesIds"/> the user can see, with their user data, from
+    /// one library query and one user-data batch. Series the user can't see, and series of one, are left out.
+    /// </summary>
+    public IReadOnlyDictionary<Guid, IReadOnlyList<ChapterSource>> Chapters(IReadOnlyCollection<Guid> seriesIds, User user)
+    {
+        var folders = seriesIds.Distinct()
+            .Where(id => id != Guid.Empty && libraryManager.GetItemById<BaseItem>(id, user) is Folder folder && IsSeriesFolder(folder))
+            .ToArray();
+        if (folders.Length == 0) return new Dictionary<Guid, IReadOnlyList<ChapterSource>>();
+        var books = libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = [BaseItemKind.Book],
+            AncestorIds = folders,
+            Recursive = true,
+            IsVirtualItem = false,
+        }).Where(IsChapter).ToArray();
+        var data = userData.GetUserDataBatch(books, user);
+        var wanted = folders.ToHashSet();
+        // A series' chapters are its folder's own books, as in Series.
+        return books.GroupBy(book => book.ParentId)
+            .Where(group => wanted.Contains(group.Key))
+            .ToDictionary(group => group.Key, group => (IReadOnlyList<ChapterSource>)ChapterSources(group.ToArray(), data));
+    }
+
     /// <summary>The item a chapter's series is keyed by: its folder, or the chapter itself when it has none.</summary>
     public Guid SeriesKey(BaseItem book) =>
         Parent(book) is Folder parent && IsSeriesFolder(parent) ? parent.Id : book.Id;
@@ -87,19 +112,7 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
 
     private SeriesSource Source(Folder? container, IReadOnlyList<BaseItem> books, IReadOnlyDictionary<Guid, UserItemData> data)
     {
-        var chapters = books.Select(book =>
-        {
-            data.TryGetValue(book.Id, out var state);
-            return new ChapterSource(
-                book.Id,
-                book.Name ?? string.Empty,
-                Path.GetFileName(book.Path),
-                book.IndexNumber,
-                Utc(book.DateCreated),
-                state?.Played ?? false,
-                state?.PlaybackPositionTicks ?? 0,
-                state?.LastPlayedDate is { } played ? Utc(played) : null) { Path = book.Path };
-        }).ToArray();
+        var chapters = ChapterSources(books, data);
         var ordered = ManhwaDocuments.Ordered(chapters);
         var byId = books.ToDictionary(book => book.Id);
         var firstBook = byId[ordered[0].Chapter.Id];
@@ -121,6 +134,21 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
             Author = Authors(container) ?? Authors(firstBook) ?? string.Empty,
         };
     }
+
+    private static ChapterSource[] ChapterSources(IReadOnlyList<BaseItem> books, IReadOnlyDictionary<Guid, UserItemData> data) =>
+        books.Select(book =>
+        {
+            data.TryGetValue(book.Id, out var state);
+            return new ChapterSource(
+                book.Id,
+                book.Name ?? string.Empty,
+                Path.GetFileName(book.Path),
+                book.IndexNumber,
+                Utc(book.DateCreated),
+                state?.Played ?? false,
+                state?.PlaybackPositionTicks ?? 0,
+                state?.LastPlayedDate is { } played ? Utc(played) : null) { Path = book.Path };
+        }).ToArray();
 
     private CoverDto? Cover(BaseItem? item)
     {

@@ -75,10 +75,7 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
                 items,
                 item => shows && item.Type == BaseItemKind.Episode && item.SeriesId is { } series && series != Guid.Empty ? series : null,
                 item => manhwa ? rows.SeriesOf(item.Id) : null,
-                (series, entries) => rows.Continue(user, series) is { } next
-                    && (entries.FirstOrDefault(entry => entry.Id == next.ChapterId) ?? rows.Item(user, next.ChapterId, options)) is { } card
-                        ? (card, next.ReadAt)
-                        : null);
+                groups => Continue(user, groups, options));
         }
         catch (Exception error)
         {
@@ -87,6 +84,28 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
         IEnumerable<BaseItemDto> page = items.Skip(Math.Max(0, start));
         if (limit.HasValue) page = page.Take(Math.Max(0, limit.Value));
         result.Value = new QueryResult<BaseItemDto>(start, items.Count, page.ToArray());
+    }
+
+    /// <summary>
+    /// Where each manhwa series of the row continues, as its card: the chapter in the row, or Jellyfin's DTO for it
+    /// when it isn't there. Two lookups for the whole row: the series' chapters, then the cards missing.
+    /// </summary>
+    private IReadOnlyDictionary<Guid, (BaseItemDto Card, DateTime? ReadAt)> Continue(
+        Guid user, IReadOnlyDictionary<Guid, IReadOnlyList<BaseItemDto>> groups, DtoOptions options)
+    {
+        var next = rows.Continue(user, groups.Keys.ToArray());
+        var inRow = groups.Values.SelectMany(entries => entries).GroupBy(entry => entry.Id).ToDictionary(group => group.Key, group => group.First());
+        var missing = next.Values.Select(place => place.ChapterId).Where(id => !inRow.ContainsKey(id)).Distinct().ToArray();
+        var fetched = missing.Length == 0
+            ? new Dictionary<Guid, BaseItemDto>()
+            : rows.Items(user, missing, options).GroupBy(item => item.Id).ToDictionary(group => group.Key, group => group.First());
+        var cards = new Dictionary<Guid, (BaseItemDto Card, DateTime? ReadAt)>();
+        foreach (var (series, place) in next)
+        {
+            if ((inRow.GetValueOrDefault(place.ChapterId) ?? fetched.GetValueOrDefault(place.ChapterId)) is { } card)
+                cards[series] = (card, place.ReadAt);
+        }
+        return cards;
     }
 
     /// <summary>
