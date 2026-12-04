@@ -29,7 +29,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<IEventConsumer<PlaybackStopEventArgs>>(provider => provider.GetRequiredService<PlaybackTracker>());
         services.AddSingleton<IEventConsumer<SessionEndedEventArgs>>(provider => provider.GetRequiredService<PlaybackTracker>());
         services.AddSingleton<ResumeFilter>();
-        services.Configure<MvcOptions>(options => options.Filters.AddService<ResumeFilter>(int.MinValue));
+        services.Configure<MvcOptions>(options => options.Filters.AddService<ResumeFilter>(ResumeFilter.FilterOrder));
 
         // Manhwa is wired the same way: routes and the watcher read the switch per call.
         services.AddSingleton(new ManhwaSwitch(
@@ -54,10 +54,12 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             () => Plugin.CurrentConfiguration.WebHookLibraries));
         services.AddSingleton<IStartupFilter, HookInjection>();
 
-        // Manhwa in Jellyfin's own home rows (Continue Reading, Recently Added), for every client, switched per call.
+        // One card per title in Jellyfin's own home rows (Continue Watching and Reading, Recently Added in manhwa),
+        // for every client, switched per call.
         services.AddSingleton(new ManhwaRowsSwitch(
             () => Plugin.CurrentConfiguration.ManhwaEnabled && Plugin.CurrentConfiguration.ManhwaRowsGrouped,
-            () => Plugin.CurrentConfiguration.WebHookLibraries));
+            () => Plugin.CurrentConfiguration.WebHookLibraries,
+            () => Plugin.CurrentConfiguration.ContinueWatchingBySeries));
         services.AddSingleton<IManhwaRows, ManhwaRows>();
         services.AddSingleton<ManhwaRowsFilter>();
         services.Configure<MvcOptions>(options => options.Filters.AddService<ManhwaRowsFilter>(ManhwaRowsFilter.FilterOrder));

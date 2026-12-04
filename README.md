@@ -45,6 +45,9 @@ observed play. Short tries and seeks to the middle don't count, and separate tri
 Set **Dashboard > Playback > Resume > Minimum resume percentage** to 0, so Jellyfin keeps short sessions'
 positions and the plugin alone decides when an item shows. Turning the rule off shows every entry again at once.
 
+**One episode per show** (on by default, apart from the rule above) keeps a show to one card in Continue Watching:
+the episode played last. Movies are untouched.
+
 ## Manhwa
 
 Turned on, the app's Read tab reads comics and manhwa from Jellyfin **Books** libraries: one folder per series,
@@ -86,7 +89,8 @@ web's own views open as before. The script also puts a **Manhwa** button in Jell
 can see one of those libraries.
 
 **Show manhwa by series in Jellyfin's home rows** (on by default) makes those libraries' home rows read like shows
-in every Jellyfin client: Continue Reading keeps only the chapter read last of each series, and Recently Added
+in every Jellyfin client: Continue Reading shows each series once, at the chapter the manhwa page continues it
+from (the one read last, or the next after a finished one), and Recently Added
 lists series instead of every new chapter.
 
 Contract: [docs/api.md](docs/api.md#adafin-web).

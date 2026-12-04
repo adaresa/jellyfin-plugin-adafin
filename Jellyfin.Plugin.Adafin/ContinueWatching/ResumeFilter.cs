@@ -10,8 +10,11 @@ namespace Jellyfin.Plugin.Adafin.ContinueWatching;
 public sealed class ResumeFilter(PlaybackTracker tracker, ContinueWatchingSwitch enabled) : IAsyncActionFilter, IOrderedFilter
 {
     // Run outside Enhanced's filters so manual removals stay removed, and both
-    // filters operate on the full row before this plugin applies pagination.
-    public int Order => int.MinValue;
+    // filters operate on the full row before this plugin applies pagination. Just inside
+    // the one-card-per-title filter (Manhwa.ManhwaRowsFilter), which groups what this one keeps.
+    public const int FilterOrder = int.MinValue + 1;
+
+    public int Order => FilterOrder;
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {

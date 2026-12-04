@@ -15,7 +15,11 @@ namespace Jellyfin.Plugin.Adafin.Manhwa;
 /// </summary>
 public interface IManhwaRows
 {
+    /// <summary>Manhwa by series (Resume and Latest).</summary>
     bool Enabled { get; }
+
+    /// <summary>Shows by series in Resume: one episode in progress per show.</summary>
+    bool ShowsBySeries { get; }
 
     /// <summary>
     /// The series a Continue Reading item belongs to, when it is a chapter of a series in a manhwa library; null for
@@ -24,16 +28,31 @@ public interface IManhwaRows
     Guid? SeriesOf(Guid itemId);
 
     /// <summary>
+    /// Where the user continues series <paramref name="seriesId"/>, by the rule of api 2's <c>resume</c> (the
+    /// chapter read last, or after a finished one the next unread), and when they last read it. Null when they
+    /// can't see it or have read it all.
+    /// </summary>
+    ManhwaContinue? Continue(Guid userId, Guid seriesId);
+
+    /// <summary>A chapter as Jellyfin's DTO for the user, or null.</summary>
+    BaseItemDto? Item(Guid userId, Guid chapterId, DtoOptions options);
+
+    /// <summary>
     /// Recently Added for <paramref name="parentId"/>: the newest series first, by their newest chapter, at most
     /// <paramref name="limit"/>. Null when the parent is not a manhwa library the user can see (Jellyfin answers).
     /// </summary>
     IReadOnlyList<BaseItemDto>? Latest(Guid userId, Guid parentId, int limit, bool? isPlayed, DtoOptions options);
 }
 
-/// <summary>The switch for <see cref="ManhwaRows"/>, read per call.</summary>
-public sealed class ManhwaRowsSwitch(Func<bool> enabled, Func<string?> libraries)
+/// <summary>Where a series continues: the chapter, and when the series was last read.</summary>
+public sealed record ManhwaContinue(Guid ChapterId, DateTime? ReadAt);
+
+/// <summary>The switches for <see cref="ManhwaRows"/>, read per call.</summary>
+public sealed class ManhwaRowsSwitch(Func<bool> enabled, Func<string?> libraries, Func<bool>? shows = null)
 {
     public bool Enabled => enabled();
+
+    public bool ShowsBySeries => shows?.Invoke() ?? false;
 
     public bool Covers(string? libraryName) =>
         libraryName is not null && WebSwitch.Libraries(libraries()).Contains(libraryName.Trim());
@@ -57,6 +76,21 @@ public sealed class ManhwaRows(
     public const int MaxChapters = 2_000;
 
     public bool Enabled => rows.Enabled;
+
+    public bool ShowsBySeries => rows.ShowsBySeries;
+
+    public ManhwaContinue? Continue(Guid userId, Guid seriesId)
+    {
+        if (userManager.GetUserById(userId) is not { } user || catalog.Series(seriesId, user) is not { } series) return null;
+        var resume = ManhwaDocuments.Resume(ManhwaDocuments.Ordered(series.Chapters));
+        if (resume is null || !Guid.TryParse(resume.ChapterId, out var chapter)) return null;
+        return new ManhwaContinue(chapter, series.Chapters.Max(entry => entry.LastPlayedAt));
+    }
+
+    public BaseItemDto? Item(Guid userId, Guid chapterId, DtoOptions options) =>
+        userManager.GetUserById(userId) is { } user && catalog.Chapter(chapterId, user) is { } chapter
+            ? dtoService.GetBaseItemDto(chapter, options, user)
+            : null;
 
     public Guid? SeriesOf(Guid itemId)
     {
@@ -126,20 +160,50 @@ public sealed class ManhwaRows(
     }
 
     /// <summary>
-    /// Continue Reading with one chapter per series: of the items <paramref name="seriesOf"/> places in a series, the one
-    /// read last stays (in its place in the row); the others go. Everything else stays as it is.
+    /// Resume with one card per title. Of a show's episodes (<paramref name="showOf"/>), the one played last stays.
+    /// A manhwa series (<paramref name="manhwaOf"/>) shows where it continues (<paramref name="manhwaContinue"/>,
+    /// given the series and its chapters in the row): the chapter in progress read last, or, when a chapter read
+    /// after it was finished, the next one; failing that, the chapter in the row read last. A card takes the place
+    /// of its title's first; when every card has a time, the row is then ordered by it, newest first, as Jellyfin
+    /// orders Resume, with a manhwa series at the time it was last read. Movies and the rest stay as they are.
     /// </summary>
-    public static IReadOnlyList<BaseItemDto> LatestPerSeries(IReadOnlyList<BaseItemDto> items, Func<BaseItemDto, Guid?> seriesOf)
+    public static IReadOnlyList<BaseItemDto> OnePerTitle(
+        IReadOnlyList<BaseItemDto> items,
+        Func<BaseItemDto, Guid?> showOf,
+        Func<BaseItemDto, Guid?> manhwaOf,
+        Func<Guid, IReadOnlyList<BaseItemDto>, (BaseItemDto Card, DateTime? ReadAt)?> manhwaContinue)
     {
-        var series = items.Select(seriesOf).ToArray();
-        var kept = new Dictionary<Guid, int>();
-        for (var i = 0; i < items.Count; i++)
+        var cards = new List<(BaseItemDto Card, DateTime? At)>();
+        var shows = new Dictionary<Guid, int>();
+        var manhwa = new Dictionary<Guid, (int Slot, List<BaseItemDto> Entries)>();
+        foreach (var item in items)
         {
-            if (series[i] is not { } key) continue;
-            if (!kept.TryGetValue(key, out var best) || ReadAt(items[i]) > ReadAt(items[best])) kept[key] = i;
+            if (showOf(item) is { } show)
+            {
+                if (!shows.TryGetValue(show, out var slot)) shows[show] = Add(item);
+                else if ((ReadAt(item) ?? DateTime.MinValue) > (cards[slot].At ?? DateTime.MinValue)) cards[slot] = (item, ReadAt(item));
+            }
+            else if (manhwaOf(item) is { } series)
+            {
+                if (manhwa.TryGetValue(series, out var known)) known.Entries.Add(item);
+                else manhwa[series] = (Add(item), [item]);
+            }
+            else Add(item);
         }
-        return items.Where((item, i) => series[i] is not { } key || kept[key] == i).ToArray();
+        foreach (var (series, (slot, entries)) in manhwa)
+        {
+            var latest = entries.MaxBy(entry => ReadAt(entry) ?? DateTime.MinValue)!;
+            cards[slot] = manhwaContinue(series, entries) is var (card, at) ? (card, at ?? ReadAt(latest)) : (latest, ReadAt(latest));
+        }
+        var ordered = cards.All(card => card.At.HasValue) ? cards.OrderByDescending(card => card.At!.Value) : cards.AsEnumerable();
+        return ordered.Select(card => card.Card).ToArray();
 
-        static DateTime ReadAt(BaseItemDto item) => item.UserData?.LastPlayedDate ?? DateTime.MinValue;
+        int Add(BaseItemDto item)
+        {
+            cards.Add((item, ReadAt(item)));
+            return cards.Count - 1;
+        }
+
+        static DateTime? ReadAt(BaseItemDto item) => item.UserData?.LastPlayedDate;
     }
 }

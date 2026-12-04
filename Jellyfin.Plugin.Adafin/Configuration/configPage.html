@@ -39,6 +39,13 @@
               </label>
               <div class="fieldDescription checkboxFieldDescription">A new movie or episode joins Continue Watching only after one playback of three minutes; short tries and seeks don't count. Saved positions and watched state are never changed. Works best with Playback &gt; Resume &gt; minimum resume percentage set to 0.</div>
             </div>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="ContinueWatchingBySeries" type="checkbox" is="emby-checkbox" />
+                <span>One episode per show</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">In every Jellyfin client's Continue Watching, a show appears once, with the episode played last. Movies are untouched.</div>
+            </div>
           </div>
           <div class="verticalSection">
             <h2 class="sectionTitle">Manhwa</h2>
@@ -159,6 +166,7 @@
             field('SeerrUrl').value = config.SeerrUrl || '';
             field('ExternalFeatures').value = config.ExternalFeatures || '';
             field('ContinueWatchingEnabled').checked = config.ContinueWatchingEnabled;
+            field('ContinueWatchingBySeries').checked = config.ContinueWatchingBySeries;
             field('ManhwaEnabled').checked = config.ManhwaEnabled;
             field('ManhwaPreRender').checked = config.ManhwaPreRender;
             field('ManhwaCacheSizeGb').value = config.ManhwaCacheSizeGb;
@@ -181,6 +189,7 @@
             config.SeerrUrl = field('SeerrUrl').value.trim();
             config.ExternalFeatures = field('ExternalFeatures').value.trim();
             config.ContinueWatchingEnabled = field('ContinueWatchingEnabled').checked;
+            config.ContinueWatchingBySeries = field('ContinueWatchingBySeries').checked;
             config.ManhwaEnabled = field('ManhwaEnabled').checked;
             config.ManhwaPreRender = field('ManhwaPreRender').checked;
             config.ManhwaCacheSizeGb = Math.max(1, parseInt(field('ManhwaCacheSizeGb').value, 10) || 10);
