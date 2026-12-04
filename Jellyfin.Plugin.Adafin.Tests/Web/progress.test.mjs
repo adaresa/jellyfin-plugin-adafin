@@ -1,7 +1,7 @@
 // The manhwa page's progress rules (Web/Assets/manhwa/progress.js). Run: node --test Jellyfin.Plugin.Adafin.Tests/Web/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Progress, ScrollOrigin } from '../../Jellyfin.Plugin.Adafin/Web/Assets/manhwa/progress.js';
+import { Progress, ScrollOrigin, swipedOn } from '../../Jellyfin.Plugin.Adafin/Web/Assets/manhwa/progress.js';
 
 /** A server whose writes are answered by hand, in a log of what was sent and when it started. */
 function server() {
@@ -178,4 +178,40 @@ test('the start page is saved once, however the reader scrolls to it', async () 
     if (!origin.byReader(1200)) progress.read(4, true);
     await s.answer();
     assert.deepEqual(s.log.map((entry) => entry.page), [3]);
+});
+
+test('a failed older save is not tried again over a newer page', async () => {
+    const { s, t, progress } = reader();
+    const a = chapter('a');
+    progress.open(a, 0);
+    await s.answer();
+    progress.read(3, true);
+    t.fire(); // save of page 3: hangs
+    progress.read(5, true);
+    t.fire(); // save of page 5: waits behind it
+    await s.answer(false); // page 3 fails
+    await s.answer(); // page 5 is written
+    progress.leave(false); // closing writes nothing more
+    await settle();
+    assert.deepEqual(s.log.map((entry) => entry.page), [0, 3, 5]);
+    assert.equal(a.page, 5);
+});
+
+test('a swipe up on a chapter that fits reads it on to its end; a tap or a swipe down does not', async () => {
+    assert.equal(swipedOn(600, 600), false); // a tap
+    assert.equal(swipedOn(600, 590), false); // a wobble
+    assert.equal(swipedOn(400, 600), false); // a swipe down, back up the chapter
+    assert.equal(swipedOn(600, 540), true);
+    assert.equal(swipedOn(null, 500), false); // two fingers, or no start seen
+    const { s, progress } = reader();
+    const a = chapter('a'); // the newest chapter: no "Read Chapter N" at its end
+    progress.open(a, 0);
+    progress.seeEnd(true); // it fits the screen
+    if (swipedOn(600, 600)) progress.interact();
+    await s.answer();
+    assert.equal(a.read, false);
+    if (swipedOn(600, 540)) progress.interact();
+    await settle();
+    assert.equal(a.read, true);
+    assert.deepEqual(s.log[1], { read: 'a' });
 });

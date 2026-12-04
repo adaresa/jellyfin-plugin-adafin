@@ -6,7 +6,7 @@
 import * as api from './api.js';
 import { esc, icon, plural, chapterName, chapterStatus, newChapters, unitRow, chapterHref, stateView, errorState } from './ui.js';
 import { forgetSeries } from './views.js';
-import { Progress, ScrollOrigin } from './progress.js';
+import { Progress, ScrollOrigin, swipedOn } from './progress.js';
 
 const SAVE_DELAY_MS = 1500;
 // Tiles load from about two screens away, a few at a time.
@@ -38,6 +38,7 @@ class Reader {
         this.loads = 0;
         this.lastTop = 0;
         this.previousTop = 0;
+        this.touchY = null;
         this.ticking = false;
         this.controller = null;
         this.urls = [];
@@ -78,6 +79,15 @@ class Reader {
         this.scroller.addEventListener('scroll', () => this.onScroll(), { passive: true });
         // A chapter that fits the screen never scrolls: a wheel down on it is reading on too.
         this.scroller.addEventListener('wheel', (event) => { if (event.deltaY > 0) this.progress.interact(); }, { passive: true });
+        // And on a touchscreen, a swipe up (a tap only shows or hides the chrome).
+        this.scroller.addEventListener('touchstart', (event) => {
+            this.touchY = event.touches.length === 1 ? event.touches[0].clientY : null;
+        }, { passive: true });
+        this.scroller.addEventListener('touchend', (event) => {
+            const touch = event.changedTouches[0];
+            if (touch && swipedOn(this.touchY, touch.clientY)) this.progress.interact();
+            this.touchY = null;
+        }, { passive: true });
         this.slider.addEventListener('input', () => { this.at.textContent = this.slider.value; });
         this.slider.addEventListener('change', () => this.jumpTo(Number(this.slider.value) - 1));
         this.onKey = (event) => {

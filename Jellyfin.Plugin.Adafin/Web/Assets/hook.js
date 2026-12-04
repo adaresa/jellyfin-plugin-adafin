@@ -248,42 +248,57 @@
 
     // Jellyfin web's playbackManager, from webpack's module table. Nothing of Jellyfin web's is run early or out of
     // order: its module is caught as Jellyfin web loads it, or read from webpack's cache once Jellyfin web shows it
-    // has loaded it (its header's cast button is the playbackManager's). Module sources are read once.
-    let webpack;
+    // has loaded it (its header's cast button is the playbackManager's). Nothing found is not kept: the table is read
+    // again on a later look, but only when it has grown (a chunk loaded since), and at most MAX_SCANS times.
+    const MAX_SCANS = 5;
+    let webpackRequire = null;
+    let pushed = false;
+    let scans = 0;
+    let scannedCount = -1;
+    const candidates = [];
+    const wrapped = new Set();
     let caught = null;
 
     function webpackModules() {
-        if (webpack !== undefined) return webpack;
-        const name = Object.keys(window).find((key) => key.startsWith('webpackChunk') && Array.isArray(window[key]));
-        if (!name) return null; // not yet: asked again
-        webpack = null;
-        let require = null;
-        try {
-            window[name].push([[CHUNK_ID], {}, (webpackRequire) => { require = webpackRequire; }]);
-        } catch (error) {
-            return null;
-        }
-        if (!require || !require.m) return null;
-        const candidates = [];
-        for (const id of Object.keys(require.m)) {
-            let source;
+        if (!pushed) {
+            const name = Object.keys(window).find((key) => key.startsWith('webpackChunk') && Array.isArray(window[key]));
+            if (!name) return null; // not yet: asked again
+            pushed = true;
             try {
-                source = Function.prototype.toString.call(require.m[id]);
+                // Run by webpack now, or as it starts if this came first.
+                window[name].push([[CHUNK_ID], {}, (require) => { webpackRequire = require; }]);
             } catch (error) {
-                continue;
+                pushed = false;
+                return null;
             }
-            if (!source.includes('reportPlaybackStart') || !source.includes('getCurrentPlayer')) continue;
-            candidates.push(id);
-            // Should Jellyfin web load it later, its exports are caught as it does.
-            const factory = require.m[id];
-            require.m[id] = function (module) {
-                const result = factory.apply(this, arguments);
-                if (!caught) caught = playbackManagerIn(module && module.exports);
-                return result;
-            };
         }
-        webpack = { require, candidates };
-        return webpack;
+        const require = webpackRequire;
+        if (!require || !require.m) return null;
+        const ids = Object.keys(require.m);
+        if (ids.length !== scannedCount && scans < MAX_SCANS) {
+            scans++;
+            scannedCount = ids.length;
+            for (const id of ids) {
+                if (wrapped.has(id)) continue;
+                let source;
+                try {
+                    source = Function.prototype.toString.call(require.m[id]);
+                } catch (error) {
+                    continue;
+                }
+                if (!source.includes('reportPlaybackStart') || !source.includes('getCurrentPlayer')) continue;
+                wrapped.add(id);
+                candidates.push(id);
+                // Should Jellyfin web load it later, its exports are caught as it does.
+                const factory = require.m[id];
+                require.m[id] = function (module) {
+                    const result = factory.apply(this, arguments);
+                    if (!caught) caught = playbackManagerIn(module && module.exports);
+                    return result;
+                };
+            }
+        }
+        return { require, candidates };
     }
 
     function playbackManagerIn(exports) {

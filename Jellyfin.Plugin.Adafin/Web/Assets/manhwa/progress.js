@@ -25,6 +25,7 @@ export class Progress {
         this.chapter = null;
         this.page = 0;
         this.pending = null;
+        this.latest = null;
         this.timer = 0;
         this.finished = false;
         this.engaged = false;
@@ -62,7 +63,7 @@ export class Progress {
         this.check();
     }
 
-    /** The user moved on without scrolling: a wheel or key down on a chapter that fits, or "next" at its end. */
+    /** The user moved on without scrolling: a wheel, key or swipe down on a chapter that fits, or "next" at its end. */
     interact() {
         this.engaged = true;
         this.check();
@@ -84,13 +85,17 @@ export class Progress {
         const pending = this.pending;
         this.pending = null;
         if (!pending) return this.written();
+        this.latest = pending;
         return this.enqueue(() => this.send.savePage(pending.chapter.id, pending.page, keepalive)).then(() => {
             if (!pending.chapter.read) pending.chapter.page = pending.page;
             pending.chapter.lastReadAt = new Date().toISOString();
         }, (error) => {
             this.onError('could not save the page:', error);
-            // Tried again with the next save, unless the reader has moved on since.
-            if (this.chapter === pending.chapter && !this.finished && !this.pending) this.pending = pending;
+            // Tried again with the next save, unless the reader has moved on since: a newer page saved or waiting, another
+            // chapter, or the chapter read. An older page never goes back over a newer one.
+            if (this.latest === pending && this.chapter === pending.chapter && !this.finished && !this.pending) {
+                this.pending = pending;
+            }
         });
     }
 
@@ -131,6 +136,15 @@ export class Progress {
         this.tail = tail;
         return result;
     }
+}
+
+/**
+ * Whether a touch from <startY> to <endY> (client pixels) was a swipe towards the end of the chapter: a finger moved up
+ * on purpose. A chapter that fits the screen does not scroll, so this is how a touch reads on to its end. A tap is not.
+ */
+export const SWIPE_PX = 24;
+export function swipedOn(startY, endY) {
+    return startY != null && endY != null && startY - endY >= SWIPE_PX;
 }
 
 /**
