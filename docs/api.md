@@ -37,9 +37,6 @@ carries user data, credentials or anything secret.
 - Ignore unknown fields and unknown features.
 - Each feature that has an `api` number is versioned on its own. A client hides a feature whose `api` is newer than
   it speaks.
-- A feature may list other versions of itself in `also`: an array of complete entries, each with its own `api`. A
-  client uses the highest `api` it speaks among the entry and its `also` entries. Older clients read only the
-  outer entry, so a server can keep serving them while it offers a newer API.
 - Paths inside features are URI references, resolved against the document's own URL (RFC 3986). An absolute path
   such as `/x` is therefore on the server's origin.
 - Treat a network failure or a 5xx as transient and keep the last answer.
@@ -57,20 +54,8 @@ Each entry is copied into `features` as is. Entries that are not objects are dro
 an object is ignored whole. A feature this plugin serves itself (today `seerr`) wins over an external entry of the
 same name. The document is public: never put keys or tokens here.
 
-`manhwa` is combined instead, so a server can move from an outside manhwa service to the plugin without leaving
-older apps behind. With manhwa switched on:
-
-- An external `manhwa` entry whose `api` is a whole number other than 2 stays the outer entry, and the plugin's
-  api 2 entry is added to its `also`. Entries listed there at api 2 are replaced; other objects are kept, and
-  anything that is not an object is dropped:
-
-  ```json
-  "manhwa": { "api": 1, "library": "…", "also": [ { "api": 2, "base": "manhwa" } ] }
-  ```
-
-- Otherwise (no external entry, one at api 2, or one without a whole-number `api`) the plugin's entry replaces it.
-
-Switched off, an external `manhwa` entry is copied as is, like any other.
+With manhwa switched on, the plugin's `manhwa` entry likewise wins over an external one. Switched off, an
+external `manhwa` entry is copied as is, like any other.
 
 ## Manhwa api 2
 

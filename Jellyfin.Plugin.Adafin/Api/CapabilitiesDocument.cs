@@ -29,7 +29,8 @@ public static class CapabilitiesDocument
         // plugin's own value is unset, since only the plugin's value is validated.
         foreach (var name in OwnFeatures) features.Remove(name);
         if (SeerrUrl(config.SeerrUrl) is { } seerr) features["seerr"] = new JsonObject { ["url"] = seerr };
-        if (config.ManhwaEnabled) AddManhwa(features);
+        // Switched on, the plugin's manhwa wins over an external entry of that name; switched off, one passes through.
+        if (config.ManhwaEnabled) features["manhwa"] = new JsonObject { ["api"] = ManhwaApi, ["base"] = "manhwa" };
         return new JsonObject
         {
             ["schema"] = Schema,
@@ -37,30 +38,6 @@ public static class CapabilitiesDocument
             ["features"] = features,
         };
     }
-
-    /// <summary>
-    /// Offers manhwa api 2. An admin's external <c>manhwa</c> entry at another api (the older bridge) stays the
-    /// entry older apps read, and api 2 is listed in its <c>also</c> (replacing an api 2 entry there; entries that
-    /// are not objects are dropped); otherwise api 2 is the entry.
-    /// </summary>
-    private static void AddManhwa(JsonObject features)
-    {
-        var own = new JsonObject { ["api"] = ManhwaApi, ["base"] = "manhwa" };
-        if (features["manhwa"] is JsonObject external && Api(external) is { } api && api != ManhwaApi)
-        {
-            var also = new JsonArray();
-            if (external["also"] is JsonArray listed)
-                foreach (var entry in listed)
-                    if (entry is JsonObject other && Api(other) != ManhwaApi) also.Add(other.DeepClone());
-            also.Add(own);
-            external["also"] = also;
-            return;
-        }
-        features["manhwa"] = own;
-    }
-
-    private static int? Api(JsonObject feature) =>
-        feature["api"] is JsonValue value && value.TryGetValue<int>(out var api) ? api : null;
 
     /// <summary>An absolute http(s) URL with a host and nothing else (no credentials, query or fragment); otherwise null.</summary>
     public static string? SeerrUrl(string? value)
