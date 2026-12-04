@@ -28,14 +28,14 @@ public interface IManhwaRows
     Guid? SeriesOf(Guid itemId);
 
     /// <summary>
-    /// Where the user continues series <paramref name="seriesId"/>, by the rule of api 2's <c>resume</c> (the
-    /// chapter read last, or after a finished one the next unread), and when they last read it. Null when they
-    /// can't see it or have read it all.
+    /// Where the user continues each of <paramref name="seriesIds"/>, by the rule of api 2's <c>resume</c> (the
+    /// chapter read last, or after a finished one the next unread), and when they last read it. A series they can't
+    /// see or have read all of is left out. One library query and one user-data batch for them all.
     /// </summary>
-    ManhwaContinue? Continue(Guid userId, Guid seriesId);
+    IReadOnlyDictionary<Guid, ManhwaContinue> Continue(Guid userId, IReadOnlyCollection<Guid> seriesIds);
 
-    /// <summary>A chapter as Jellyfin's DTO for the user, or null.</summary>
-    BaseItemDto? Item(Guid userId, Guid chapterId, DtoOptions options);
+    /// <summary>Chapters as Jellyfin's DTOs for the user, those they can see, from one query.</summary>
+    IReadOnlyList<BaseItemDto> Items(Guid userId, IReadOnlyCollection<Guid> chapterIds, DtoOptions options);
 
     /// <summary>
     /// Recently Added for <paramref name="parentId"/>: the newest series first, by their newest chapter, at most
@@ -79,18 +79,30 @@ public sealed class ManhwaRows(
 
     public bool ShowsBySeries => rows.ShowsBySeries;
 
-    public ManhwaContinue? Continue(Guid userId, Guid seriesId)
+    public IReadOnlyDictionary<Guid, ManhwaContinue> Continue(Guid userId, IReadOnlyCollection<Guid> seriesIds)
     {
-        if (userManager.GetUserById(userId) is not { } user || catalog.Series(seriesId, user) is not { } series) return null;
-        var resume = ManhwaDocuments.Resume(ManhwaDocuments.Ordered(series.Chapters));
-        if (resume is null || !Guid.TryParse(resume.ChapterId, out var chapter)) return null;
-        return new ManhwaContinue(chapter, series.Chapters.Max(entry => entry.LastPlayedAt));
+        var found = new Dictionary<Guid, ManhwaContinue>();
+        if (seriesIds.Count == 0 || userManager.GetUserById(userId) is not { } user) return found;
+        foreach (var (series, chapters) in catalog.Chapters(seriesIds, user))
+        {
+            if (chapters.Count == 0) continue;
+            var resume = ManhwaDocuments.Resume(ManhwaDocuments.Ordered(chapters));
+            if (resume is not null && Guid.TryParse(resume.ChapterId, out var chapter))
+                found[series] = new ManhwaContinue(chapter, chapters.Max(entry => entry.LastPlayedAt));
+        }
+        return found;
     }
 
-    public BaseItemDto? Item(Guid userId, Guid chapterId, DtoOptions options) =>
-        userManager.GetUserById(userId) is { } user && catalog.Chapter(chapterId, user) is { } chapter
-            ? dtoService.GetBaseItemDto(chapter, options, user)
-            : null;
+    public IReadOnlyList<BaseItemDto> Items(Guid userId, IReadOnlyCollection<Guid> chapterIds, DtoOptions options)
+    {
+        if (chapterIds.Count == 0 || userManager.GetUserById(userId) is not { } user) return [];
+        var chapters = libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            ItemIds = chapterIds.ToArray(),
+            IsVirtualItem = false,
+        }).Where(ManhwaCatalog.IsChapter).ToArray();
+        return chapters.Length == 0 ? [] : dtoService.GetBaseItemDtos(chapters, options, user);
+    }
 
     public Guid? SeriesOf(Guid itemId)
     {
@@ -162,7 +174,7 @@ public sealed class ManhwaRows(
     /// <summary>
     /// Resume with one card per title. Of a show's episodes (<paramref name="showOf"/>), the one played last stays.
     /// A manhwa series (<paramref name="manhwaOf"/>) shows where it continues (<paramref name="manhwaContinue"/>,
-    /// given the series and its chapters in the row): the chapter in progress read last, or, when a chapter read
+    /// asked once for every series, with their chapters in the row): the chapter in progress read last, or, when a chapter read
     /// after it was finished, the next one; failing that, the chapter in the row read last. A card takes the place
     /// of its title's first; when every card has a time, the row is then ordered by it, newest first, as Jellyfin
     /// orders Resume, with a manhwa series at the time it was last read. Movies and the rest stay as they are.
@@ -171,7 +183,7 @@ public sealed class ManhwaRows(
         IReadOnlyList<BaseItemDto> items,
         Func<BaseItemDto, Guid?> showOf,
         Func<BaseItemDto, Guid?> manhwaOf,
-        Func<Guid, IReadOnlyList<BaseItemDto>, (BaseItemDto Card, DateTime? ReadAt)?> manhwaContinue)
+        Func<IReadOnlyDictionary<Guid, IReadOnlyList<BaseItemDto>>, IReadOnlyDictionary<Guid, (BaseItemDto Card, DateTime? ReadAt)>> manhwaContinue)
     {
         var cards = new List<(BaseItemDto Card, DateTime? At)>();
         var shows = new Dictionary<Guid, int>();
@@ -190,10 +202,13 @@ public sealed class ManhwaRows(
             }
             else Add(item);
         }
+        var continues = manhwa.Count == 0
+            ? new Dictionary<Guid, (BaseItemDto Card, DateTime? ReadAt)>()
+            : manhwaContinue(manhwa.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<BaseItemDto>)pair.Value.Entries));
         foreach (var (series, (slot, entries)) in manhwa)
         {
             var latest = entries.MaxBy(entry => ReadAt(entry) ?? DateTime.MinValue)!;
-            cards[slot] = manhwaContinue(series, entries) is var (card, at) ? (card, at ?? ReadAt(latest)) : (latest, ReadAt(latest));
+            cards[slot] = continues.TryGetValue(series, out var next) ? (next.Card, next.ReadAt ?? ReadAt(latest)) : (latest, ReadAt(latest));
         }
         var ordered = cards.All(card => card.At.HasValue) ? cards.OrderByDescending(card => card.At!.Value) : cards.AsEnumerable();
         return ordered.Select(card => card.Card).ToArray();
