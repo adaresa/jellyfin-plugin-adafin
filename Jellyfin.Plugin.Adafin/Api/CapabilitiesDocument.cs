@@ -12,6 +12,9 @@ public static class CapabilitiesDocument
 {
     public const int Schema = 1;
 
+    /// <summary>The manhwa API this plugin serves.</summary>
+    public const int ManhwaApi = 2;
+
     /// <summary>Feature names this plugin serves itself.</summary>
     public static readonly IReadOnlyList<string> OwnFeatures = ["seerr"];
 
@@ -26,6 +29,8 @@ public static class CapabilitiesDocument
         // plugin's own value is unset, since only the plugin's value is validated.
         foreach (var name in OwnFeatures) features.Remove(name);
         if (SeerrUrl(config.SeerrUrl) is { } seerr) features["seerr"] = new JsonObject { ["url"] = seerr };
+        // Switched on, the plugin's manhwa wins over an external entry of that name; switched off, one passes through.
+        if (config.ManhwaEnabled) features["manhwa"] = new JsonObject { ["api"] = ManhwaApi, ["base"] = "manhwa" };
         return new JsonObject
         {
             ["schema"] = Schema,

@@ -40,6 +40,33 @@
               <div class="fieldDescription checkboxFieldDescription">A new movie or episode joins Continue Watching only after one playback of three minutes; short tries and seeks don't count. Saved positions and watched state are never changed. Works best with Playback &gt; Resume &gt; minimum resume percentage set to 0.</div>
             </div>
           </div>
+          <div class="verticalSection">
+            <h2 class="sectionTitle">Manhwa</h2>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="ManhwaEnabled" type="checkbox" is="emby-checkbox" />
+                <span>Serve manhwa to the app</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">Reads CBZ chapters from Books libraries (one folder per series) and serves their pages as small tiles. Users see only the libraries and ratings Jellyfin allows them.</div>
+            </div>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="ManhwaPreRender" type="checkbox" is="emby-checkbox" />
+                <span>Prepare new chapters in the background</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">Cuts a chapter's tiles when it is added, while the cache has room. Other chapters are cut on first read.</div>
+            </div>
+            <div class="inputContainer">
+              <label class="inputLabel inputLabelUnfocused" for="ManhwaCacheSizeGb">Tile cache size (GB)</label>
+              <input id="ManhwaCacheSizeGb" type="number" is="emby-input" min="1" step="1" />
+              <div class="fieldDescription">Kept in Jellyfin's data folder. Chapters read least recently are removed first.</div>
+            </div>
+            <div class="inputContainer">
+              <label class="inputLabel inputLabelUnfocused" for="ManhwaRenderThreads">Pages cut at once</label>
+              <input id="ManhwaRenderThreads" type="number" is="emby-input" min="1" max="4" step="1" />
+              <div class="fieldDescription">1 to 4. Each takes one CPU while it works and the memory for one page: about 40 MB for a typical strip, at most about 270 MB for the largest page allowed. Applies after a restart.</div>
+            </div>
+          </div>
           <div>
             <button is="emby-button" type="submit" class="raised button-submit block emby-button">
               <span>Save</span>
@@ -99,6 +126,10 @@
             field('SeerrUrl').value = config.SeerrUrl || '';
             field('ExternalFeatures').value = config.ExternalFeatures || '';
             field('ContinueWatchingEnabled').checked = config.ContinueWatchingEnabled;
+            field('ManhwaEnabled').checked = config.ManhwaEnabled;
+            field('ManhwaPreRender').checked = config.ManhwaPreRender;
+            field('ManhwaCacheSizeGb').value = config.ManhwaCacheSizeGb;
+            field('ManhwaRenderThreads').value = config.ManhwaRenderThreads;
             Dashboard.hideLoadingMsg();
           });
         });
@@ -113,6 +144,10 @@
             config.SeerrUrl = field('SeerrUrl').value.trim();
             config.ExternalFeatures = field('ExternalFeatures').value.trim();
             config.ContinueWatchingEnabled = field('ContinueWatchingEnabled').checked;
+            config.ManhwaEnabled = field('ManhwaEnabled').checked;
+            config.ManhwaPreRender = field('ManhwaPreRender').checked;
+            config.ManhwaCacheSizeGb = Math.max(1, parseInt(field('ManhwaCacheSizeGb').value, 10) || 10);
+            config.ManhwaRenderThreads = Math.min(4, Math.max(1, parseInt(field('ManhwaRenderThreads').value, 10) || 2));
             ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
           });
           return false;

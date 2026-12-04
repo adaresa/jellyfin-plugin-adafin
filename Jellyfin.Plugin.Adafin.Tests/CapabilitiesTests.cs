@@ -87,6 +87,31 @@ public sealed class CapabilitiesTests
         Assert.Empty(Features(new PluginConfiguration { ExternalFeatures = value }));
 
     [Fact]
+    public void ManhwaIsOffByDefaultAndAnExternalEntryPassesThrough()
+    {
+        Assert.Null(Features(new PluginConfiguration())["manhwa"]);
+        var features = Features(new PluginConfiguration { ExternalFeatures = """{ "manhwa": { "api": 1, "library": "/lib" } }""" });
+        Assert.Equal("""{"api":1,"library":"/lib"}""", features["manhwa"]!.ToJsonString());
+    }
+
+    [Fact]
+    public void SwitchedOnManhwaIsApiTwoRelativeToTheDocument()
+    {
+        var features = Features(new PluginConfiguration { ManhwaEnabled = true });
+        Assert.Equal("""{"api":2,"base":"manhwa"}""", features["manhwa"]!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""{ "manhwa": { "api": 1, "library": "/lib", "also": [ { "api": 2, "base": "/elsewhere" } ] } }""")]
+    [InlineData("""{ "manhwa": { "api": 2, "base": "/other" } }""")]
+    [InlineData("""{ "manhwa": { "base": "/no-api" } }""")]
+    public void SwitchedOnManhwaReplacesAnyExternalEntry(string external)
+    {
+        var features = Features(new PluginConfiguration { ManhwaEnabled = true, ExternalFeatures = external });
+        Assert.Equal("""{"api":2,"base":"manhwa"}""", features["manhwa"]!.ToJsonString());
+    }
+
+    [Fact]
     public void TheRouteIsAnAnonymousGet()
     {
         var action = typeof(CapabilitiesController).GetMethod(nameof(CapabilitiesController.GetCapabilities))!;

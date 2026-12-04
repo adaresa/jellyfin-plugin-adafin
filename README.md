@@ -12,6 +12,7 @@ Each has its own switch under **Dashboard > Plugins > Adafin**.
 - **Capabilities** (on by default): `GET /adafin/v1/capabilities` tells the app what this server offers, including
   an optional Seerr URL and features served by other services. Contract: [docs/api.md](docs/api.md).
 - **Continue Watching** (off by default): see below.
+- **Manhwa** (off by default): see below.
 
 ## Install
 
@@ -39,6 +40,23 @@ observed play. Short tries and seeks to the middle don't count, and separate tri
 
 Set **Dashboard > Playback > Resume > Minimum resume percentage** to 0, so Jellyfin keeps short sessions'
 positions and the plugin alone decides when an item shows. Turning the rule off shows every entry again at once.
+
+## Manhwa
+
+Turned on, the app's Read tab reads comics and manhwa from Jellyfin **Books** libraries: one folder per series,
+one CBZ per chapter (`ComicInfo.xml` optional). Library access and parental rules are Jellyfin's own, and reading
+progress is Jellyfin's user data, shared with Jellyfin's web reader.
+
+- Pages are served as JPEG tiles about one phone screen tall (720 × 1,600 for a typical strip), so the first page
+  appears after a few hundred kilobytes instead of a whole multi-megabyte strip.
+- Tiles are cut in the background when a chapter is added, while the cache has room, and otherwise on first read.
+  They live in `data/adafin/manhwa-tiles`; the size bound (10 GB by default) removes the chapters read least
+  recently first. A replaced chapter file gets new tiles.
+- Cutting uses Jellyfin's own image library, a few pages at a time (two by default, at most four), one page in
+  memory each: about 40 MB for a typical strip, at most about 270 MB for the largest page allowed. Pages beyond
+  the limits in the API docs are refused instead.
+
+Contract: [docs/api.md](docs/api.md#manhwa-api-2).
 
 ## Develop
 
