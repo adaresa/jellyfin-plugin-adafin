@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Drawing;
@@ -14,6 +15,10 @@ namespace Jellyfin.Plugin.Adafin.Manhwa;
 /// </summary>
 public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManager userData, IImageProcessor images)
 {
+    private const int MaxAuthors = 100_000;
+
+    private readonly ConcurrentDictionary<Guid, (long Saved, string? Names)> _authors = new();
+
     public static bool IsChapter(BaseItem? item) =>
         item is Book book && !book.IsVirtualItem
         && string.Equals(Path.GetExtension(book.Path), ".cbz", StringComparison.OrdinalIgnoreCase);
@@ -45,7 +50,7 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
     /// The series with id <paramref name="id"/> (a series folder, or a single-chapter book), or null when the
     /// user cannot see it or any chapter of it.
     /// </summary>
-    public (SeriesSource Series, string Author)? Series(Guid id, User user)
+    public SeriesSource? Series(Guid id, User user)
     {
         if (id == Guid.Empty) return null;
         var item = libraryManager.GetItemById<BaseItem>(id, user);
@@ -64,10 +69,7 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
         }
         else return null;
         if (books.Length == 0) return null;
-        var source = Source(container, books, userData.GetUserDataBatch(books, user));
-        var first = ManhwaDocuments.Ordered(source.Chapters)[0].Chapter.Id;
-        var author = Authors(container) ?? Authors(books.First(book => book.Id == first)) ?? string.Empty;
-        return (source, author);
+        return Source(container, books, userData.GetUserDataBatch(books, user));
     }
 
     /// <summary>The item a chapter's series is keyed by: its folder, or the chapter itself when it has none.</summary>
@@ -96,7 +98,7 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
                 Utc(book.DateCreated),
                 state?.Played ?? false,
                 state?.PlaybackPositionTicks ?? 0,
-                state?.LastPlayedDate is { } played ? Utc(played) : null);
+                state?.LastPlayedDate is { } played ? Utc(played) : null) { Path = book.Path };
         }).ToArray();
         var ordered = ManhwaDocuments.Ordered(chapters);
         var byId = books.ToDictionary(book => book.Id);
@@ -114,7 +116,10 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
             cover,
             description,
             genres,
-            chapters);
+            chapters)
+        {
+            Author = Authors(container) ?? Authors(firstBook) ?? string.Empty,
+        };
     }
 
     private CoverDto? Cover(BaseItem? item)
@@ -123,16 +128,25 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
         return new CoverDto(ManhwaDocuments.Id(item.Id), images.GetImageCacheTag(item, image));
     }
 
+    /// <summary>
+    /// The item's authors and writers, comma-separated, or null. Remembered until the item is saved again, so the
+    /// library does not ask the database once per series on every load.
+    /// </summary>
     private string? Authors(BaseItem? item)
     {
         if (item is null) return null;
+        var saved = item.DateLastSaved.Ticks;
+        if (_authors.TryGetValue(item.Id, out var known) && known.Saved == saved) return known.Names;
         var names = libraryManager.GetPeople(item)
             .Where(person => person.Type is PersonKind.Author or PersonKind.Writer)
             .Select(person => person.Name)
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        return names.Length > 0 ? string.Join(", ", names) : null;
+        var joined = names.Length > 0 ? string.Join(", ", names) : null;
+        if (_authors.Count >= MaxAuthors) _authors.Clear();
+        _authors[item.Id] = (saved, joined);
+        return joined;
     }
 
     private static DateTime Utc(DateTime value) => value.Kind switch

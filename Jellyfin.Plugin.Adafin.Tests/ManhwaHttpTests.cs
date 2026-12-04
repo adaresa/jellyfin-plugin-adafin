@@ -155,17 +155,22 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
         Assert.Equal((2, 1), ((int)series["chapters"]!, (int)series["read"]!));
         Assert.Equal(Id(_books[1].Id), (string)series["resume"]!["chapterId"]!);
         Assert.Equal("2", (string)series["resume"]!["number"]!);
+        Assert.Equal(2, (int)series["resume"]!["pages"]!);
+        Assert.Equal("Test Writer", (string)series["author"]!);
 
         var detail = await Json($"/adafin/v1/manhwa/series/{Id(_series.Id)}");
         Assert.Equal("Test Writer", (string)detail["author"]!);
         Assert.Equal("A generated series.", (string)detail["description"]!);
         Assert.Equal([true, false], detail["chapters"]!.AsArray().Select(chapter => (bool)chapter!["read"]!));
+        Assert.Equal([1, 2], detail["chapters"]!.AsArray().Select(chapter => (int)chapter!["pages"]!));
+        Assert.Equal(2, (int)detail["resume"]!["pages"]!);
 
         var pages = await Json($"/adafin/v1/manhwa/chapters/{Id(_books[1].Id)}/pages");
         Assert.Equal(2, (int)pages["pages"]!);
         var tiles = pages["tiles"]!.AsArray();
         Assert.Equal(8, tiles.Count);
         var version = (string)pages["version"]!;
+        Assert.Equal(version, (string)detail["chapters"]![1]!["version"]!);
 
         using var tile = await Get($"/adafin/v1/manhwa/chapters/{Id(_books[1].Id)}/tiles/6?v={version}", _reader);
         Assert.Equal(HttpStatusCode.OK, tile.StatusCode);

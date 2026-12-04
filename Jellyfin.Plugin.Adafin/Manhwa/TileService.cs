@@ -15,7 +15,7 @@ public sealed class StaleVersionException() : Exception("The chapter changed; fe
 /// </summary>
 public sealed class TileService : IDisposable
 {
-    /// <summary>Pages rendered at once, at most: each can hold ~100 MB while it works.</summary>
+    /// <summary>Pages rendered at once, at most: each can hold up to ~270 MB while it works.</summary>
     public const int MaxRenderThreads = 4;
 
     /// <summary>How long a chapter's file is trusted to be unchanged before a tile request looks at it again.</summary>
@@ -23,6 +23,8 @@ public sealed class TileService : IDisposable
 
     /// <summary>Layouts (and failures) kept in memory; past this the memo starts over (each is a few kilobytes).</summary>
     private const int MaxRemembered = 2048;
+
+    private const int MaxPageCounts = 100_000;
 
     /// <summary>Rough size of q80 tiles per source pixel, to judge whether a chapter fits before rendering it ahead.</summary>
     public const double EstimatedBytesPerPixel = 0.3;
@@ -33,6 +35,7 @@ public sealed class TileService : IDisposable
     private readonly SemaphoreSlim _renders;
     private readonly ConcurrentDictionary<Guid, Known> _current = new();
     private readonly ConcurrentDictionary<string, ChapterUnreadableException> _failures = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, int> _pageCounts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task>> _pageRenders = new(StringComparer.Ordinal);
     private readonly Channel<(Guid Item, string Path)> _queue = Channel.CreateUnbounded<(Guid, string)>(new() { SingleReader = true });
     private readonly ConcurrentDictionary<Guid, byte> _queued = new();
@@ -85,6 +88,45 @@ public sealed class TileService : IDisposable
         if (_current.Count >= MaxRemembered) _current.Clear();
         _current[item] = new Known(layout, now);
         return layout;
+    }
+
+    /// <summary>
+    /// The chapter file's version and page count: a stat, plus the archive's directory the first time a version is
+    /// seen (no page is read or decoded). Null when the file is missing; <c>Pages</c> is null when it is unreadable.
+    /// </summary>
+    public ChapterFacts? Facts(Guid item, string path)
+    {
+        string version;
+        try
+        {
+            version = ChapterArchive.Version(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        if (_current.TryGetValue(item, out var known) && known.Layout.Version == version) return new(version, known.Layout.Pages.Count);
+        var key = TileCache.Name(item, version);
+        if (!_pageCounts.TryGetValue(key, out var count))
+        {
+            try
+            {
+                using var archive = ChapterArchive.Open(path);
+                count = archive.PageCount;
+            }
+            catch (ChapterUnreadableException)
+            {
+                count = -1;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return new(version, null);
+            }
+            // Each entry is a few dozen bytes; past the bound the memo starts over.
+            if (_pageCounts.Count >= MaxPageCounts) _pageCounts.Clear();
+            _pageCounts[key] = count;
+        }
+        return new(version, count >= 0 ? count : null);
     }
 
     /// <summary>

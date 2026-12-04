@@ -350,6 +350,30 @@ public sealed class TileTests : IDisposable
     }
 
     [Fact]
+    public async Task FactsCountPagesFromTheDirectoryAndFollowTheFile()
+    {
+        var path = Chapter("facts.cbz", (720, 1000), (720, 1000), (720, 1000));
+        using var service = new TileService(NewCache(100_000_000), 1, NullLogger.Instance);
+        var item = Guid.NewGuid();
+        var facts = service.Facts(item, path)!;
+        Assert.Equal(new ChapterFacts(ChapterArchive.Version(path), 3), facts);
+        // Nothing was rendered or written to count them.
+        Assert.Empty(service.Cache.Versions(item));
+        Assert.Equal(facts.Version, (await service.LayoutAsync(item, path, CancellationToken.None)).Version);
+
+        TestImages.Cbz(path, ("001.jpg", TestImages.Page(720, 1000)));
+        File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(5));
+        var replaced = service.Facts(item, path)!;
+        Assert.NotEqual(facts.Version, replaced.Version);
+        Assert.Equal(1, replaced.Pages);
+
+        File.WriteAllText(path, "not a zip");
+        Assert.Null(service.Facts(item, path)!.Pages);
+        File.Delete(path);
+        Assert.Null(service.Facts(item, path));
+    }
+
+    [Fact]
     public async Task AnOpenTileSurvivesEviction()
     {
         var path = Chapter("evicted.cbz", (720, 1000));

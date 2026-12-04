@@ -100,13 +100,14 @@ Every series the caller can see, sorted by title. `Cache-Control: private, no-ca
       "cover": { "itemId": "9a1e…", "tag": "c2b5…" },
       "description": "…",
       "genres": ["Action"],
+      "author": "A Writer",
       "chapters": 120,
       "read": 41,
       "addedAt": "2026-12-01T09:00:00Z",
       "lastReadAt": "2026-12-03T21:14:05Z",
       "new": ["120"],
       "newAt": "2026-12-01T09:00:00Z",
-      "resume": { "chapterId": "77d2…", "number": "42", "page": 3 }
+      "resume": { "chapterId": "77d2…", "number": "42", "page": 3, "pages": 61 }
     }
   ]
 }
@@ -115,12 +116,13 @@ Every series the caller can see, sorted by title. `Cache-Control: private, no-ca
 | Field | Meaning |
 | --- | --- |
 | `title`, `description`, `genres` | The series folder's own (editable in Jellyfin's metadata editor); without them, the first chapter's overview and every chapter's genres. |
-| `cover` | A Jellyfin image: `GET /Items/{itemId}/Images/Primary?tag={tag}` with Jellyfin's usual sizing parameters. The folder's image, else the first chapter's (Jellyfin takes a CBZ's first page). Absent when there is none. |
+| `cover` | A Jellyfin image: `GET /Items/{itemId}/Images/Primary?tag={tag}` with Jellyfin's usual sizing parameters. The folder's image (a `folder.jpg` or `cover.jpg` beside the chapters, or one set in Jellyfin), else the first chapter in reading order that has one. Jellyfin gives every CBZ an image from its cover page, but not a series folder. Absent while Jellyfin is still extracting a new chapter's image (about a second per chapter after a scan finds it; longer during a large scan), or when it could not: show a placeholder and take the cover from a later load. |
+| `author` | The folder's authors and writers in Jellyfin, else the first chapter's (ComicInfo `Writer`). Empty when none. |
 | `chapters`, `read` | Chapter count, and how many the caller has finished. |
 | `addedAt` | When the newest chapter was added. |
 | `lastReadAt` | The latest `LastPlayedDate` among the chapters. Absent when never read. |
 | `new`, `newAt` | Unread chapters added after `lastReadAt` (their numbers, or titles when unnumbered), and when the newest of them arrived. Empty, and `newAt` absent, for a series never read. |
-| `resume` | Where to continue (below). Absent when every chapter is read. |
+| `resume` | Where to continue (below). Absent when every chapter is read. `resume.pages` is that chapter's page count (below). |
 
 **Resume:** the chapter read last, at its saved page, if it is unfinished. After a finished chapter, the next
 unread chapter after it, else the first unread one; for a series never started, the first chapter. A chapter
@@ -135,20 +137,23 @@ of a chapter in a folder.
 {
   "id": "4f0c…", "title": "A Series", "cover": { "itemId": "…", "tag": "…" },
   "description": "…", "genres": ["Action"], "author": "A Writer",
-  "resume": { "chapterId": "77d2…", "number": "42", "page": 3 },
+  "resume": { "chapterId": "77d2…", "number": "42", "page": 3, "pages": 61 },
   "chapters": [
-    { "id": "77d2…", "number": "42", "title": "Chapter 42", "addedAt": "…", "read": false, "page": 3, "lastReadAt": "…" }
+    { "id": "77d2…", "number": "42", "title": "Chapter 42", "addedAt": "…", "read": false, "page": 3, "pages": 61,
+      "lastReadAt": "…", "version": "3f9a0c1d2e4b5a69" }
   ]
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `author` | The folder's authors and writers in Jellyfin, else the first chapter's (ComicInfo `Writer`). Empty when none. |
+| `author` | As in the library. |
 | `chapters[].number` | The chapter number as text ("53.5"): from the file name (`Chapter 0053.5`, `c12`, `#7`, or a name that is only a number), else ComicInfo's whole-number `Number`, else the title. Absent when there is none. Chapters sort by number; unnumbered ones last, by file name. |
 | `chapters[].title` | Jellyfin's name for it (ComicInfo `Title`, or the file name). |
 | `chapters[].read` | Finished by the caller (Jellyfin's `Played`). |
 | `chapters[].page` | The saved page, 0-based; 0 when finished or not started. |
+| `chapters[].pages` | Source pages in the chapter: the same number as `pages` in its pages document, counted from the CBZ's directory without reading any image. Absent when the file cannot be read as a CBZ of images. |
+| `chapters[].version` | The chapter file's version, the same as `version` in its pages document. It changes when the file is replaced, so a client holding the chapter offline can tell its copy is stale. Absent when the file is missing. |
 
 ### `GET manhwa/chapters/{id}/pages`
 

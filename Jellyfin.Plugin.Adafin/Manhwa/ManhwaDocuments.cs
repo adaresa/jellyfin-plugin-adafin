@@ -14,7 +14,14 @@ public sealed record ChapterSource(
     DateTime AddedAt,
     bool Played,
     long PositionTicks,
-    DateTime? LastPlayedAt);
+    DateTime? LastPlayedAt)
+{
+    /// <summary>The chapter's file, to look up its <see cref="ChapterFacts"/>.</summary>
+    public string? Path { get; init; }
+}
+
+/// <summary>What the chapter's file says about itself: its tile version and how many pages it has (null when unreadable).</summary>
+public sealed record ChapterFacts(string Version, int? Pages);
 
 /// <summary>A series (a folder of chapters) as the library knows it.</summary>
 public sealed record SeriesSource(
@@ -24,11 +31,15 @@ public sealed record SeriesSource(
     CoverDto? Cover,
     string Description,
     IReadOnlyList<string> Genres,
-    IReadOnlyList<ChapterSource> Chapters);
+    IReadOnlyList<ChapterSource> Chapters)
+{
+    /// <summary>Authors and writers, comma-separated; empty when unknown.</summary>
+    public string Author { get; init; } = string.Empty;
+}
 
 public sealed record CoverDto(string ItemId, string Tag);
 
-public sealed record ResumeDto(string ChapterId, string? Number, int Page);
+public sealed record ResumeDto(string ChapterId, string? Number, int Page, int? Pages = null);
 
 public sealed record LibrarySeriesDto(
     string Id,
@@ -36,6 +47,7 @@ public sealed record LibrarySeriesDto(
     CoverDto? Cover,
     string Description,
     IReadOnlyList<string> Genres,
+    string Author,
     int Chapters,
     int Read,
     DateTime? AddedAt,
@@ -53,7 +65,9 @@ public sealed record ChapterDto(
     DateTime AddedAt,
     bool Read,
     int Page,
-    DateTime? LastReadAt);
+    int? Pages,
+    DateTime? LastReadAt,
+    string? Version);
 
 public sealed record SeriesDto(
     string Id,
@@ -132,7 +146,9 @@ public static partial class ManhwaDocuments
     /// Where to continue a series: the chapter read last when it is unfinished; after a finished one, the next
     /// unread chapter after it (else the first unread); never started, the first unread. Null when all are read.
     /// </summary>
-    public static ResumeDto? Resume(IReadOnlyList<(ChapterSource Chapter, string? Number)> ordered)
+    /// <param name="ordered">The series' chapters in reading order.</param>
+    /// <param name="facts">Looks up a chapter's page count; asked only for the chapter returned.</param>
+    public static ResumeDto? Resume(IReadOnlyList<(ChapterSource Chapter, string? Number)> ordered, Func<ChapterSource, ChapterFacts?>? facts = null)
     {
         var recent = -1;
         for (var i = 0; i < ordered.Count; i++)
@@ -152,10 +168,10 @@ public static partial class ManhwaDocuments
         }
         if (target < 0) return null;
         var (resume, number) = ordered[target];
-        return new ResumeDto(Id(resume.Id), number, resume.Played ? 0 : Page(resume.PositionTicks));
+        return new ResumeDto(Id(resume.Id), number, resume.Played ? 0 : Page(resume.PositionTicks), facts?.Invoke(resume)?.Pages);
     }
 
-    public static LibrarySeriesDto LibraryEntry(SeriesSource series)
+    public static LibrarySeriesDto LibraryEntry(SeriesSource series, Func<ChapterSource, ChapterFacts?>? facts = null)
     {
         var ordered = Ordered(series.Chapters);
         var lastReadAt = series.Chapters.Max(chapter => chapter.LastPlayedAt);
@@ -169,33 +185,35 @@ public static partial class ManhwaDocuments
             series.Cover,
             series.Description,
             series.Genres,
+            series.Author,
             series.Chapters.Count,
             series.Chapters.Count(chapter => chapter.Played),
             series.Chapters.Count > 0 ? series.Chapters.Max(chapter => chapter.AddedAt) : null,
             lastReadAt,
             fresh.Select(pair => pair.Number ?? pair.Chapter.Name).ToArray(),
             fresh.Length > 0 ? fresh.Max(pair => pair.Chapter.AddedAt) : null,
-            Resume(ordered));
+            Resume(ordered, facts));
     }
 
-    public static LibraryDto Library(IEnumerable<SeriesSource> series) =>
+    public static LibraryDto Library(IEnumerable<SeriesSource> series, Func<ChapterSource, ChapterFacts?>? facts = null) =>
         new(series.Where(entry => entry.Chapters.Count > 0)
             .OrderBy(entry => entry.SortTitle, StringComparer.OrdinalIgnoreCase)
             .ThenBy(entry => entry.Id)
-            .Select(LibraryEntry)
+            .Select(entry => LibraryEntry(entry, facts))
             .ToArray());
 
-    public static SeriesDto Series(SeriesSource series, string author)
+    public static SeriesDto Series(SeriesSource series, Func<ChapterSource, ChapterFacts?>? facts = null)
     {
         var ordered = Ordered(series.Chapters);
+        var known = ordered.ToDictionary(pair => pair.Chapter.Id, pair => facts?.Invoke(pair.Chapter));
         return new SeriesDto(
             Id(series.Id),
             series.Title,
             series.Cover,
             series.Description,
             series.Genres,
-            author,
-            Resume(ordered),
+            series.Author,
+            Resume(ordered, chapter => known[chapter.Id]),
             ordered.Select(pair => new ChapterDto(
                 Id(pair.Chapter.Id),
                 pair.Number,
@@ -203,7 +221,9 @@ public static partial class ManhwaDocuments
                 pair.Chapter.AddedAt,
                 pair.Chapter.Played,
                 pair.Chapter.Played ? 0 : Page(pair.Chapter.PositionTicks),
-                pair.Chapter.LastPlayedAt)).ToArray());
+                known[pair.Chapter.Id]?.Pages,
+                pair.Chapter.LastPlayedAt,
+                known[pair.Chapter.Id]?.Version)).ToArray());
     }
 
     public static PagesDto Pages(Guid chapter, ChapterLayout layout) =>

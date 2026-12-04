@@ -14,7 +14,7 @@ public sealed class ManhwaDocumentsTests
             readDay is { } day ? Day.AddDays(day) : null);
 
     private static SeriesSource Series(params ChapterSource[] chapters) =>
-        new(Guid.NewGuid(), "Series", "series", new CoverDto("abc", "tag"), "About", ["Action"], chapters);
+        new(Guid.NewGuid(), "Series", "series", new CoverDto("abc", "tag"), "About", ["Action"], chapters) { Author = "Writer" };
 
     [Theory]
     [InlineData("Chapter 00000053.5.cbz", null, "Chapter 53.5", "53.5")]
@@ -113,11 +113,13 @@ public sealed class ManhwaDocumentsTests
         var json = JsonNode.Parse(JsonSerializer.Serialize(ManhwaDocuments.Library([series, Series()]), ManhwaDocuments.Json))!;
         var entry = Assert.Single(json["series"]!.AsArray())!.AsObject();
         Assert.Equal(
-            ["addedAt", "chapters", "cover", "description", "genres", "id", "new", "read", "resume", "title"],
+            ["addedAt", "author", "chapters", "cover", "description", "genres", "id", "new", "read", "resume", "title"],
             entry.Select(pair => pair.Key).Order(StringComparer.Ordinal));
         Assert.Equal(32, ((string)entry["id"]!).Length);
         Assert.Equal("abc", (string)entry["cover"]!["itemId"]!);
         Assert.Equal(0, (int)entry["resume"]!["page"]!);
+        Assert.Null(entry["resume"]!["pages"]);
+        Assert.Equal("Writer", (string)entry["author"]!);
         Assert.EndsWith("Z", (string)entry["addedAt"]!, StringComparison.Ordinal);
     }
 
@@ -126,9 +128,21 @@ public sealed class ManhwaDocumentsTests
     {
         var read = Chapter("Chapter 1.cbz", played: true, ticks: 0, readDay: 2);
         var reading = Chapter("Chapter 2.cbz", ticks: 50_000, readDay: 3);
-        var json = JsonNode.Parse(JsonSerializer.Serialize(ManhwaDocuments.Series(Series(reading, read), "Writer"), ManhwaDocuments.Json))!;
+        var asked = new List<Guid>();
+        ChapterFacts? Facts(ChapterSource chapter)
+        {
+            asked.Add(chapter.Id);
+            return chapter == read ? new ChapterFacts("v1", 30) : new ChapterFacts("v2", null);
+        }
+        var json = JsonNode.Parse(JsonSerializer.Serialize(ManhwaDocuments.Series(Series(reading, read), Facts), ManhwaDocuments.Json))!;
         Assert.Equal("Writer", (string)json["author"]!);
+        Assert.Equal(2, asked.Count);
         var chapters = json["chapters"]!.AsArray();
+        Assert.Equal((30, "v1"), ((int)chapters[0]!["pages"]!, (string)chapters[0]!["version"]!));
+        // An unreadable chapter has a version but no page count.
+        Assert.Equal("v2", (string)chapters[1]!["version"]!);
+        Assert.Null(chapters[1]!["pages"]);
+        Assert.Null(json["resume"]!["pages"]);
         Assert.Equal(["1", "2"], chapters.Select(chapter => (string)chapter!["number"]!));
         Assert.True((bool)chapters[0]!["read"]!);
         Assert.Equal(5, (int)chapters[1]!["page"]!);

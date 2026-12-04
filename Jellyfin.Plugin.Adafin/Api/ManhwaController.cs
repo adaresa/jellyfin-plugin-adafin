@@ -36,7 +36,7 @@ public sealed class ManhwaController(
         if (!enabled.Enabled) return NotFound();
         if (Caller() is not { } user) return Unauthorized();
         Response.Headers.CacheControl = "private, no-cache";
-        return Json(ManhwaDocuments.Library(catalog.Library(user)));
+        return Json(ManhwaDocuments.Library(catalog.Library(user), Facts));
     }
 
     [HttpGet("series/{id}")]
@@ -49,7 +49,7 @@ public sealed class ManhwaController(
         if (Caller() is not { } user) return Unauthorized();
         if (catalog.Series(id, user) is not { } found) return NotFound();
         Response.Headers.CacheControl = "private, no-cache";
-        return Json(ManhwaDocuments.Series(found.Series, found.Author));
+        return Json(ManhwaDocuments.Series(found, Facts));
     }
 
     [HttpGet("chapters/{id}/pages")]
@@ -109,6 +109,8 @@ public sealed class ManhwaController(
             return Unreadable(chapter.Id, ex);
         }
     }
+
+    private ChapterFacts? Facts(ChapterSource chapter) => chapter.Path is { } path ? tiles.Facts(chapter.Id, path) : null;
 
     private Jellyfin.Database.Implementations.Entities.User? Caller() =>
         Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var id) && id != Guid.Empty ? userManager.GetUserById(id) : null;
