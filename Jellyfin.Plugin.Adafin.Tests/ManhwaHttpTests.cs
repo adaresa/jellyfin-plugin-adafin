@@ -35,6 +35,9 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "adafin-manhwa-http-" + Guid.NewGuid().ToString("N"));
     private readonly User _reader = new("reader", "test-auth", "test-reset") { Id = Guid.NewGuid() };
     private readonly User _outsider = new("outsider", "test-auth", "test-reset") { Id = Guid.NewGuid() };
+    // As Jellyfin builds a Books library: its location is a plain folder under the root, series folders below it.
+    private static readonly AggregateFolder Root = new() { Id = Guid.NewGuid() };
+    private readonly Folder _location = new() { Id = Guid.NewGuid(), Name = "library", ParentId = Root.Id };
     private readonly Folder _series = new() { Id = Guid.NewGuid(), Name = "Test Series", SortName = "test series", Overview = "A generated series." };
     private readonly List<Book> _books = [];
     private readonly Dictionary<Guid, UserItemData> _data = [];
@@ -42,11 +45,14 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
-    private Book AddChapter(string file, params (int Width, int Height)[] pages)
+    private Book AddChapter(string file, params (int Width, int Height)[] pages) => AddChapter(file, _series, pages);
+
+    private Book AddChapter(string file, Folder parent, params (int Width, int Height)[] pages)
     {
-        var path = Path.Combine(_directory, "library", "Test Series", file);
+        var path = Path.Combine(_directory, "library", parent == _series ? "Test Series" : "", file);
         TestImages.Cbz(path, pages.Select((page, i) => ($"{i + 1:000}.jpg", TestImages.Page(page.Width, page.Height))).ToArray());
-        var book = new Book { Id = Guid.NewGuid(), Name = Path.GetFileNameWithoutExtension(file), Path = path, ParentId = _series.Id, DateCreated = DateTime.UtcNow };
+        var name = Path.GetFileNameWithoutExtension(file);
+        var book = new Book { Id = Guid.NewGuid(), Name = name, SortName = name.ToLowerInvariant(), Path = path, ParentId = parent.Id, DateCreated = DateTime.UtcNow };
         _books.Add(book);
         _data[book.Id] = new UserItemData { Key = book.Id.ToString("N") };
         return book;
@@ -58,6 +64,7 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
     {
         var one = AddChapter("Chapter 1.cbz", (720, 1600));
         AddChapter("Chapter 2.cbz", (720, 10_000), (720, 900));
+        _series.ParentId = _location.Id;
         _data[one.Id].Played = true;
         _data[one.Id].LastPlayedDate = new DateTime(2026, 11, 2, 0, 0, 0, DateTimeKind.Utc);
         _series.ImageInfos = [new ItemImageInfo { Type = ImageType.Primary, Path = Path.Combine(_directory, "folder.jpg"), DateModified = DateTime.UtcNow }];
@@ -109,7 +116,8 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
         Directory.Delete(_directory, recursive: true);
     }
 
-    private BaseItem? Find(Guid id) => id == _series.Id ? _series : _books.FirstOrDefault(book => book.Id == id);
+    private BaseItem? Find(Guid id) =>
+        new BaseItem[] { Root, _location, _series }.Concat(_books).FirstOrDefault(item => item.Id == id);
 
     private List<BaseItem> Query(InternalItemsQuery query)
     {
@@ -187,6 +195,20 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ACbzInTheLibraryLocationIsASeriesOfOne()
+    {
+        var oneShot = AddChapter("One Shot.cbz", _location, (720, 1000));
+        var library = await Json("/adafin/v1/manhwa/library");
+        var titles = library["series"]!.AsArray().Select(series => ((string)series!["id"]!, (string)series["title"]!)).ToArray();
+        Assert.Equal([(Id(oneShot.Id), "One Shot"), (Id(_series.Id), "Test Series")], titles);
+        var detail = await Json($"/adafin/v1/manhwa/series/{Id(oneShot.Id)}");
+        Assert.Equal(Id(oneShot.Id), (string)Assert.Single(detail["chapters"]!.AsArray())!["id"]!);
+        // The library location itself is not a series.
+        using var location = await Get($"/adafin/v1/manhwa/series/{Id(_location.Id)}", _reader);
+        Assert.Equal(HttpStatusCode.NotFound, location.StatusCode);
+    }
+
+    [Fact]
     public async Task AUserWithoutTheLibrarySeesNothingAndAnonymousCallersAreRefused()
     {
         using (var library = await Get("/adafin/v1/manhwa/library", _outsider))
@@ -220,6 +242,11 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         using (var response = await Get($"/adafin/v1/manhwa/series/{Id(_books[0].Id)}", _reader))
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        foreach (var path in new[] { "series/00000000000000000000000000000000", "chapters/00000000000000000000000000000000/pages" })
+        {
+            using var response = await Get("/adafin/v1/manhwa/" + path, _reader);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
         _enabled = false;
         using var off = await Get("/adafin/v1/manhwa/library", _reader);
         Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);

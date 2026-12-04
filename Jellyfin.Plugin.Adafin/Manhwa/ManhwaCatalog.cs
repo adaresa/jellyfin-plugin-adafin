@@ -20,7 +20,7 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
 
     /// <summary>A chapter the user may read, or null (missing, hidden from the user, or not a CBZ book).</summary>
     public Book? Chapter(Guid id, User user) =>
-        libraryManager.GetItemById<BaseItem>(id, user) is var item && IsChapter(item) ? (Book)item! : null;
+        id != Guid.Empty && libraryManager.GetItemById<BaseItem>(id, user) is var item && IsChapter(item) ? (Book)item! : null;
 
     /// <summary>Every series the user can see, with their chapters and user data, from one library query.</summary>
     public IReadOnlyList<SeriesSource> Library(User user)
@@ -47,6 +47,7 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
     /// </summary>
     public (SeriesSource Series, string Author)? Series(Guid id, User user)
     {
+        if (id == Guid.Empty) return null;
         var item = libraryManager.GetItemById<BaseItem>(id, user);
         Book[] books;
         Folder? container = null;
@@ -71,10 +72,16 @@ public sealed class ManhwaCatalog(ILibraryManager libraryManager, IUserDataManag
 
     /// <summary>The item a chapter's series is keyed by: its folder, or the chapter itself when it has none.</summary>
     public Guid SeriesKey(BaseItem book) =>
-        libraryManager.GetItemById(book.ParentId) is Folder parent && IsSeriesFolder(parent) ? parent.Id : book.Id;
+        Parent(book) is Folder parent && IsSeriesFolder(parent) ? parent.Id : book.Id;
 
-    /// <summary>A plain folder inside a library; library roots and typed folders (collections, views) are not series.</summary>
-    private static bool IsSeriesFolder(Folder folder) => folder.GetType() == typeof(Folder);
+    /// <summary>
+    /// A plain folder inside a library. A library's own location is a plain folder too, directly under Jellyfin's
+    /// root, so CBZs placed there are series of one. Typed folders (collections, views) are never series.
+    /// </summary>
+    private bool IsSeriesFolder(Folder folder) =>
+        folder.GetType() == typeof(Folder) && Parent(folder) is { } parent && parent is not (AggregateFolder or CollectionFolder or UserRootFolder);
+
+    private BaseItem? Parent(BaseItem item) => item.ParentId == Guid.Empty ? null : libraryManager.GetItemById(item.ParentId);
 
     private SeriesSource Source(Folder? container, IReadOnlyList<BaseItem> books, IReadOnlyDictionary<Guid, UserItemData> data)
     {
