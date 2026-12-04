@@ -98,8 +98,12 @@ export function stateView(title, message, actions) {
 /** The state for a failed load; a missing session goes to Jellyfin web's sign-in instead. */
 export function errorState(error, notFound) {
     if (error instanceof api.SignInNeeded) {
-        api.signIn();
-        return stateView('Signing in', 'Taking you to Jellyfin to sign in.', []);
+        if (api.mayGoToSignIn()) {
+            api.signIn();
+            return stateView('Signing in', 'Taking you to Jellyfin to sign in.', []);
+        }
+        return stateView('Sign in to Jellyfin', "This page reads with your Jellyfin sign-in, and it couldn't find one. Sign in on Jellyfin, then come back.",
+            [{ id: 'sign-in', label: 'Sign in', primary: true }]);
     }
     // 400 is a malformed id in a typed or truncated link: missing, as far as the reader can tell.
     if (error instanceof api.HttpError && (error.status === 404 || error.status === 400)) {

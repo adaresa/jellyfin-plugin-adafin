@@ -246,10 +246,17 @@
         && typeof value.play === 'function' && typeof value.getCurrentPlayer === 'function'
         && typeof value.canPlay === 'function' && typeof value.getPlayers === 'function';
 
-    /** Jellyfin web's playbackManager, from webpack's module table; null when this build hides it. */
-    function findPlaybackManager() {
+    // Jellyfin web's playbackManager, from webpack's module table. Nothing of Jellyfin web's is run early or out of
+    // order: its module is caught as Jellyfin web loads it, or read from webpack's cache once Jellyfin web shows it
+    // has loaded it (its header's cast button is the playbackManager's). Module sources are read once.
+    let webpack;
+    let caught = null;
+
+    function webpackModules() {
+        if (webpack !== undefined) return webpack;
         const name = Object.keys(window).find((key) => key.startsWith('webpackChunk') && Array.isArray(window[key]));
-        if (!name) return null;
+        if (!name) return null; // not yet: asked again
+        webpack = null;
         let require = null;
         try {
             window[name].push([[CHUNK_ID], {}, (webpackRequire) => { require = webpackRequire; }]);
@@ -257,6 +264,7 @@
             return null;
         }
         if (!require || !require.m) return null;
+        const candidates = [];
         for (const id of Object.keys(require.m)) {
             let source;
             try {
@@ -265,16 +273,47 @@
                 continue;
             }
             if (!source.includes('reportPlaybackStart') || !source.includes('getCurrentPlayer')) continue;
+            candidates.push(id);
+            // Should Jellyfin web load it later, its exports are caught as it does.
+            const factory = require.m[id];
+            require.m[id] = function (module) {
+                const result = factory.apply(this, arguments);
+                if (!caught) caught = playbackManagerIn(module && module.exports);
+                return result;
+            };
+        }
+        webpack = { require, candidates };
+        return webpack;
+    }
+
+    function playbackManagerIn(exports) {
+        if (isPlaybackManager(exports)) return exports;
+        for (const key of Object.keys(exports || {})) {
+            try {
+                if (isPlaybackManager(exports[key])) return exports[key];
+            } catch (error) {
+                // A getter that throws is not it.
+            }
+        }
+        return null;
+    }
+
+    /** Jellyfin web's playbackManager, or null while it is not (or cannot be) known. */
+    function findPlaybackManager() {
+        if (caught) return caught;
+        const modules = webpackModules();
+        if (!modules || modules.candidates.length === 0) return null;
+        // Required only once loaded, when webpack hands back its cached exports without running anything.
+        if (!document.querySelector('.headerCastButton')) return null;
+        for (const id of modules.candidates) {
             let exports;
             try {
-                exports = require(id);
+                exports = modules.require(id);
             } catch (error) {
                 continue;
             }
-            if (isPlaybackManager(exports)) return exports;
-            for (const key of Object.keys(exports || {})) {
-                if (isPlaybackManager(exports[key])) return exports[key];
-            }
+            const found = playbackManagerIn(exports);
+            if (found) return found;
         }
         return null;
     }
@@ -340,44 +379,50 @@
     const navigation = performance.getEntriesByType && performance.getEntriesByType('navigation')[0];
     const cameBack = !!navigation && navigation.type === 'back_forward';
 
+    // Jellyfin web sets up its client and playbackManager while it starts. Play is hooked as soon as the
+    // playbackManager is known: looked for a few times while Jellyfin web starts, and on each view after.
+    let hooked = false;
+    let looks = 0;
+    const MAX_LOOKS = 60;
+    function tryHook() {
+        if (hooked !== false || looks >= MAX_LOOKS) return;
+        looks++;
+        try {
+            hooked = hookPlay();
+        } catch (error) {
+            warn("could not hook Jellyfin web's player:", error);
+            hooked = null;
+        }
+        if (hooked) log('ready');
+        else if (hooked === false && looks === MAX_LOOKS) {
+            warn("Jellyfin web's playbackManager was not found; books play in Jellyfin web's own reader");
+        }
+    }
+
     // Jellyfin web moves between views with history.pushState, which no event reports: the address is checked on
     // every history event and a few times a second, rather than patching Jellyfin web's history.
     let address = location.href;
     const onAddress = () => {
         if (location.href === address) return;
         address = location.href;
+        tryHook();
         if (!returnAfterSignIn()) route();
     };
     window.addEventListener('hashchange', onAddress);
     window.addEventListener('popstate', onAddress);
     setInterval(onAddress, 250);
 
-    // Jellyfin web sets up its client and playbackManager while it starts: wait for them. Later views and sign-ins
-    // arrive as hash changes.
-    let tries = 0;
-    let hooked = false;
+    // Until signed in, and for the first seconds: later views and sign-ins arrive as address changes.
     let started = false;
+    let tries = 0;
     const attempt = () => {
         tries++;
-        if (!hooked) {
-            try {
-                hooked = hookPlay();
-            } catch (error) {
-                warn('could not hook Jellyfin web\'s player:', error);
-                hooked = null;
-            }
-        }
+        tryHook();
         if (!started && signedIn()) {
             started = true;
             if (!returnAfterSignIn() && !cameBack) route();
         }
-        if (hooked !== false && started) {
-            if (hooked) log('ready');
-        } else if (tries < 240) {
-            setTimeout(attempt, 250);
-        } else if (!hooked) {
-            warn('Jellyfin web\'s playbackManager was not found; books open in Jellyfin web\'s own reader');
-        }
+        if ((!started || hooked === false) && tries < 40) setTimeout(attempt, 500);
     };
     attempt();
 })();

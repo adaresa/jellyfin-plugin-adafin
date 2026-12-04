@@ -83,6 +83,10 @@ const nav = {
 };
 
 document.addEventListener('click', (event) => {
+    if (event.target.closest('[data-action="sign-in"]')) {
+        api.signIn();
+        return;
+    }
     const link = event.target.closest('a[href^="#/"]');
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();

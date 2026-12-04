@@ -1,12 +1,12 @@
 /*
  * The vertical reader: a chapter's tiles stacked at full width (capped on wide screens), loaded as they come near,
- * with the app's chrome. Progress is Jellyfin's user data on the chapter: the page while reading (debounced, and
- * when the page is hidden or left), finished when the end of the chapter comes into view.
+ * with the app's chrome. Progress is Jellyfin's user data on the chapter, by the rules in progress.js.
  */
 
 import * as api from './api.js';
 import { esc, icon, plural, chapterName, chapterStatus, newChapters, unitRow, chapterHref, stateView, errorState } from './ui.js';
 import { forgetSeries } from './views.js';
+import { Progress, ScrollOrigin } from './progress.js';
 
 const SAVE_DELAY_MS = 1500;
 // Tiles load from about two screens away, a few at a time.
@@ -29,12 +29,15 @@ class Reader {
         this.pages = null;
         this.tiles = [];
         this.page = 0;
-        this.dirty = false;
-        this.finished = false;
-        this.saveTimer = 0;
+        this.progress = new Progress({
+            savePage: api.savePage, markRead: api.markRead, delay: SAVE_DELAY_MS,
+            onFinish: () => this.setBare(false), onError: warn,
+        });
+        this.origin = new ScrollOrigin();
         this.queue = [];
         this.loads = 0;
         this.lastTop = 0;
+        this.previousTop = 0;
         this.ticking = false;
         this.controller = null;
         this.urls = [];
@@ -73,6 +76,8 @@ class Reader {
 
         this.root.addEventListener('click', (event) => this.onClick(event));
         this.scroller.addEventListener('scroll', () => this.onScroll(), { passive: true });
+        // A chapter that fits the screen never scrolls: a wheel down on it is reading on too.
+        this.scroller.addEventListener('wheel', (event) => { if (event.deltaY > 0) this.progress.interact(); }, { passive: true });
         this.slider.addEventListener('input', () => { this.at.textContent = this.slider.value; });
         this.slider.addEventListener('change', () => this.jumpTo(Number(this.slider.value) - 1));
         this.onKey = (event) => {
@@ -80,13 +85,15 @@ class Reader {
                 event.preventDefault();
                 if (this.sheet) this.closeSheet();
                 else this.close();
+            } else if (!this.sheet && ['PageDown', 'ArrowDown', 'End', ' '].includes(event.key)) {
+                this.progress.interact();
             }
         };
         this.onResize = () => this.keepPlace();
         this.onHide = () => {
-            if (document.visibilityState === 'hidden') this.save(true);
+            if (document.visibilityState === 'hidden') this.progress.flush(true);
         };
-        this.onPageHide = () => this.save(true);
+        this.onPageHide = () => this.progress.flush(true);
         window.addEventListener('keydown', this.onKey);
         window.addEventListener('resize', this.onResize);
         document.addEventListener('visibilitychange', this.onHide);
@@ -95,7 +102,7 @@ class Reader {
 
         this.loadObserver = new IntersectionObserver((entries) => this.onNear(entries), { root: this.scroller, rootMargin: PREFETCH_MARGIN });
         this.endObserver = new IntersectionObserver((entries) => {
-            if (entries.some((entry) => entry.isIntersecting)) this.finish();
+            this.progress.seeEnd(entries[entries.length - 1].isIntersecting);
         }, { root: this.scroller });
         this.scroller.focus({ preventScroll: true });
     }
@@ -131,6 +138,8 @@ class Reader {
     /** Loads chapter <index> and shows it at <page>, or at its saved page when that is null. */
     async openChapter(index, page) {
         const chapter = this.series.chapters[index];
+        // The chapter being left keeps its own page; nothing read from here on is written to it.
+        this.progress.leave(false);
         this.index = index;
         this.chapter = chapter;
         this.renderTitles();
@@ -174,7 +183,6 @@ class Reader {
         this.state.innerHTML = '';
         const chapter = this.chapter;
         this.pages = pages;
-        this.finished = false;
         this.controller = new AbortController();
         const saved = page != null ? page : chapter.read ? 0 : chapter.page || 0;
         const start = Math.min(Math.max(saved, 0), pages.pages - 1);
@@ -198,7 +206,9 @@ class Reader {
         this.total.textContent = String(pages.pages);
         const first = pages.tiles.findIndex((tile) => tile.page >= start);
         this.scroller.scrollTop = first > 0 ? this.tiles[first].offsetTop : 0;
+        this.origin.expect(this.scroller.scrollTop);
         this.lastTop = this.scroller.scrollTop;
+        this.previousTop = this.lastTop;
         this.page = start;
         this.renderPage();
         // A page asked for in the address was for opening only: a reload resumes where reading got to.
@@ -206,10 +216,8 @@ class Reader {
         this.setBare(false);
         this.scroller.focus({ preventScroll: true });
         this.tiles.forEach((element) => this.loadObserver.observe(element));
+        this.progress.open(chapter, start);
         this.endObserver.observe(this.end);
-        // Opening counts as reading: the chapter is started at this page.
-        this.dirty = true;
-        this.save(false);
     }
 
     renderEnd() {
@@ -273,6 +281,8 @@ class Reader {
             this.goTo(this.index - 1, null);
             break;
         case 'next':
+            // "Read Chapter N" at the end of this one: this one is read, even if it never scrolled.
+            if (action.closest('.chapter-end')) this.progress.interact();
             this.goTo(this.index + 1, null);
             break;
         case 'chapters':
@@ -412,6 +422,18 @@ class Reader {
             this.ticking = false;
             if (this.disposed || this.tiles.length === 0) return;
             const top = this.scroller.scrollTop;
+            const range = this.scroller.scrollHeight - this.scroller.clientHeight;
+            const rail = this.railThumb.parentElement.clientHeight - this.railThumb.offsetHeight;
+            this.railThumb.style.transform = `translateY(${range > 0 ? (top / range) * rail : 0}px)`;
+            // The reader's own scrolls (opening at a page, a resize) are not reading: a short first page would
+            // otherwise give way to the next one at once.
+            if (this.origin.byReader(top)) {
+                this.lastTop = top;
+                this.previousTop = top;
+                return;
+            }
+            const forward = top > this.previousTop;
+            this.previousTop = top;
             const moved = top - this.lastTop;
             if (Math.abs(moved) > 6) {
                 // Reading on hides the chrome; it comes back at the top, or with a tap.
@@ -419,15 +441,12 @@ class Reader {
                 else if (top <= 60) this.setBare(false);
                 this.lastTop = top;
             }
-            const range = this.scroller.scrollHeight - this.scroller.clientHeight;
-            const rail = this.railThumb.parentElement.clientHeight - this.railThumb.offsetHeight;
-            this.railThumb.style.transform = `translateY(${range > 0 ? (top / range) * rail : 0}px)`;
             const page = this.pages.tiles[this.tileAt(top + this.scroller.clientHeight * READING_LINE)].page;
             if (page !== this.page) {
                 this.page = page;
                 this.renderPage();
-                this.scheduleSave();
             }
+            this.progress.read(page, forward);
         });
     }
 
@@ -446,52 +465,14 @@ class Reader {
         const into = (this.scroller.scrollTop - tile.offsetTop) / Math.max(tile.offsetHeight, 1);
         requestAnimationFrame(() => {
             this.scroller.scrollTop = tile.offsetTop + into * tile.offsetHeight;
+            this.origin.expect(this.scroller.scrollTop);
         });
-    }
-
-    // --- progress
-
-    scheduleSave() {
-        if (this.finished) return;
-        this.dirty = true;
-        clearTimeout(this.saveTimer);
-        this.saveTimer = setTimeout(() => this.save(false), SAVE_DELAY_MS);
-    }
-
-    /** Writes the page being read, if it changed; once the chapter is finished nothing is written. */
-    save(keepalive) {
-        clearTimeout(this.saveTimer);
-        if (!this.dirty || this.finished || !this.chapter) return Promise.resolve();
-        this.dirty = false;
-        const chapter = this.chapter;
-        const page = this.page;
-        return api.savePage(chapter.id, page, keepalive).then(() => {
-            if (!chapter.read) chapter.page = page;
-            chapter.lastReadAt = new Date().toISOString();
-        }, (error) => {
-            warn('could not save the page:', error);
-            if (this.chapter === chapter && !this.finished) this.dirty = true;
-        });
-    }
-
-    /** The end of the chapter is in view: it is read, and the next one is offered. */
-    finish() {
-        if (this.finished) return;
-        this.finished = true;
-        this.dirty = false;
-        clearTimeout(this.saveTimer);
-        const chapter = this.chapter;
-        chapter.read = true;
-        chapter.page = 0;
-        this.setBare(false);
-        api.markRead(chapter.id).catch((error) => warn('could not mark the chapter read:', error));
     }
 
     async goTo(index, page) {
         if (!this.series.chapters[index] || this.switching) return;
         this.switching = true;
         try {
-            await this.save(false);
             // The address follows the chapter, so a reload or a shared link opens it; Back still leaves the reader.
             this.nav.replace(chapterHref(this.series.id, this.series.chapters[index].id));
             await this.openChapter(index, page);
@@ -506,7 +487,7 @@ class Reader {
 
     dispose() {
         if (this.disposed) return;
-        this.save(true);
+        this.progress.leave(true);
         this.disposed = true;
         // The series page shows what was read here, not what it had before.
         forgetSeries(this.seriesId);

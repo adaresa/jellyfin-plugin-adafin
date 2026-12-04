@@ -14,6 +14,8 @@ const TICKS_PER_PAGE = 10000;
 const CREDENTIALS = 'jellyfin_credentials';
 const RETURN_KEY = 'adafin-web-return';
 const NATIVE_KEY = 'adafin-web-native';
+// Set while an automatic trip to Jellyfin web's sign-in is under way; cleared by the first call that works.
+const SIGN_IN_KEY = 'adafin-web-sign-in';
 
 export class HttpError extends Error {
     constructor(status, path) {
@@ -30,10 +32,12 @@ export class SignInNeeded extends Error {
 }
 
 let session;
+let signInPending = true;
 
 /**
  * Jellyfin web's session for this server, from the credentials it keeps in this origin's local storage: the server
- * whose id this server reports, else the only one there is. Null when none is signed in.
+ * whose id this server reports. Only when the server cannot be asked is the only stored server taken instead; a
+ * stored server with another id is never sent this one's requests. Null when none is signed in.
  */
 async function findSession() {
     let stored;
@@ -52,7 +56,7 @@ async function findSession() {
     } catch (error) {
         // Unknown: fall back to the only server, if there is one.
     }
-    const server = servers.find((candidate) => id && candidate.Id === id) || (servers.length === 1 ? servers[0] : null);
+    const server = id ? servers.find((candidate) => candidate.Id === id) : servers.length === 1 ? servers[0] : null;
     return server ? { token: server.AccessToken, userId: server.UserId, serverId: server.Id || id } : null;
 }
 
@@ -62,12 +66,26 @@ export async function signedIn() {
 }
 
 /**
+ * Whether the page may go to Jellyfin web's sign-in by itself: once per browser session until a call works, so a
+ * session Jellyfin web has but the page cannot use (or a hook that cannot bring the browser back) stops at a message
+ * instead of going round.
+ */
+export function mayGoToSignIn() {
+    try {
+        return sessionStorage.getItem(SIGN_IN_KEY) !== '1';
+    } catch (error) {
+        return false;
+    }
+}
+
+/**
  * Off to Jellyfin web to sign in. The hook brings the browser back here afterwards; without it, Jellyfin web's
  * home is where it stays.
  */
 export function signIn() {
     try {
         sessionStorage.setItem(RETURN_KEY, location.href);
+        sessionStorage.setItem(SIGN_IN_KEY, '1');
     } catch (error) {
         // Private mode: no way back, but signing in still works.
     }
@@ -86,6 +104,14 @@ export async function request(path, init) {
         throw new SignInNeeded();
     }
     if (!response.ok) throw new HttpError(response.status, path);
+    if (signInPending) {
+        signInPending = false;
+        try {
+            sessionStorage.removeItem(SIGN_IN_KEY);
+        } catch (error) {
+            // Nothing to clear.
+        }
+    }
     return response;
 }
 

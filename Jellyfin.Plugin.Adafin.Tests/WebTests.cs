@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
 using Jellyfin.Plugin.Adafin.Api;
 using Jellyfin.Plugin.Adafin.Web;
 using Microsoft.AspNetCore.Authorization;
@@ -162,15 +165,58 @@ public sealed class WebTests : IAsyncLifetime
     }
 
     [Fact]
-    public void TheFilesAreEmbeddedAndVersionedByTheirContent()
+    public void ThePageLoadsOnlyEmbeddedFilesAndShipsNoOthers()
     {
-        Assert.Equal(["hook.js", "manhwa/api.js", "manhwa/app.css", "manhwa/app.js", "manhwa/index.html", "manhwa/reader.js", "manhwa/ui.js", "manhwa/views.js"],
-            WebAssets.Paths.Order(StringComparer.Ordinal));
-        Assert.Contains("playbackManager", System.Text.Encoding.UTF8.GetString(WebAssets.Hook.Content), StringComparison.Ordinal);
-        Assert.Contains("<script type=\"module\" src=\"app.js\">", System.Text.Encoding.UTF8.GetString(WebAssets.Find("manhwa/index.html")!.Content), StringComparison.Ordinal);
-        Assert.All(WebAssets.Paths, path => Assert.Matches("^[0-9a-f]{16}$", WebAssets.Find(path)!.Version));
-        Assert.Equal("text/javascript; charset=utf-8", WebAssets.Find("manhwa/app.js")!.ContentType);
-        Assert.Equal("text/css; charset=utf-8", WebAssets.Find("manhwa/app.css")!.ContentType);
+        // Every file the page's document and modules load, followed from index.html.
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        var queue = new Queue<string>(["manhwa/index.html"]);
+        while (queue.TryDequeue(out var path))
+        {
+            if (!reached.Add(path)) continue;
+            var asset = WebAssets.Find(path);
+            Assert.True(asset is not null, $"{path} is loaded by the page but not embedded");
+            var text = Encoding.UTF8.GetString(asset.Content);
+            var references = path.EndsWith(".html", StringComparison.Ordinal)
+                ? Regex.Matches(text, "(?:src|href)=\"([^\"#?]+)\"")
+                : Regex.Matches(text, @"(?m)^\s*(?:import\s*|(?:import|export)\b[^'"";]*\bfrom\s*)'([^']+)'");
+            foreach (var target in references.Select(match => Below(path, match.Groups[1].Value)).OfType<string>())
+                queue.Enqueue(target);
+        }
+        Assert.Contains("manhwa/app.js", reached);
+        Assert.Contains("manhwa/app.css", reached);
+        Assert.Equal(WebAssets.Paths.Where(path => path.StartsWith("manhwa/", StringComparison.Ordinal)).Order(StringComparer.Ordinal),
+            reached.Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>The embedded path <paramref name="reference"/> names from <paramref name="from"/>, or null outside them.</summary>
+    private static string? Below(string from, string reference)
+    {
+        var root = new Uri("https://server.invalid/adafin/web/");
+        var target = new Uri(new Uri(root, from), reference);
+        return target.Host == root.Host && target.AbsolutePath.StartsWith(root.AbsolutePath, StringComparison.Ordinal)
+            ? target.AbsolutePath[root.AbsolutePath.Length..]
+            : null;
+    }
+
+    [Fact]
+    public void TheHookIsAClassicScriptAndEveryFileIsVersionedByItsContent()
+    {
+        Assert.Same(WebAssets.Find(WebAssets.HookPath), WebAssets.Hook);
+        // A plain <script> tag loads it: an import or export would stop it.
+        Assert.DoesNotMatch(new Regex(@"^\s*(import|export)\b", RegexOptions.Multiline), Encoding.UTF8.GetString(WebAssets.Hook.Content));
+        Assert.All(WebAssets.Paths, path =>
+        {
+            var asset = WebAssets.Find(path)!;
+            Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(asset.Content))[..16], asset.Version);
+            var expected = Path.GetExtension(path) switch
+            {
+                ".js" => "text/javascript; charset=utf-8",
+                ".css" => "text/css; charset=utf-8",
+                ".html" => "text/html; charset=utf-8",
+                _ => null,
+            };
+            Assert.Equal(expected, asset.ContentType);
+        });
     }
 
     [Fact]

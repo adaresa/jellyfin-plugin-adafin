@@ -33,6 +33,17 @@ jobs:
       - name: Test
         run: dotnet test -c Release --no-build
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The manhwa page's scripts parse (as modules; the hook as a plain script), and its progress rules hold.
+      - name: Test the web scripts
+        run: |
+          for file in Jellyfin.Plugin.Adafin/Web/Assets/manhwa/*.js; do node --input-type=module --check < "$file"; done
+          node --check Jellyfin.Plugin.Adafin/Web/Assets/hook.js
+          node --test Jellyfin.Plugin.Adafin.Tests/Web/*.test.mjs
+
       # The release chain runs on every change, so a broken package is found before a release.
       - name: Package
         run: |
