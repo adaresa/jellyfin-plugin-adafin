@@ -144,7 +144,7 @@
         const host = document.createElement('div');
         host.id = 'adafinWebPanel';
         host.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#101010;'
-            + 'padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)';
+            + 'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
         const frame = document.createElement('iframe');
         frame.title = 'Manhwa';
         frame.src = url;
@@ -158,7 +158,29 @@
         // Jellyfin web's address stays; Back (and Android's back button) closes the panel once the page's own
         // entries are used up.
         history.pushState(Object.assign({}, history.state, { adafinWeb: token }), '');
+        takeAppBack();
         frame.focus();
+    }
+
+    /**
+     * The Android app's back button runs NavigationHelper.goBack, which asks Jellyfin web's router: on Jellyfin's home
+     * the router says there is no way back and the app quits, and a step back inside the panel is one the router never
+     * sees, so it waits for it and every later press is lost. While the panel is open, back is a plain step back in
+     * history: through the page's views, then out of the panel.
+     */
+    function takeAppBack() {
+        const helper = window.NavigationHelper;
+        if (!helper || typeof helper.goBack !== 'function' || helper.goBack.adafinWeb) return;
+        const goBack = helper.goBack;
+        const panelBack = function () {
+            if (panel) {
+                history.back();
+                return undefined;
+            }
+            return goBack.apply(this, arguments);
+        };
+        panelBack.adafinWeb = true;
+        helper.goBack = panelBack;
     }
 
     /**
@@ -169,6 +191,7 @@
         if (!panel) return;
         const { host, overflow, replacedHref } = panel;
         panel = null;
+        setAppFullscreen(false);
         host.remove();
         document.body.style.overflow = overflow;
         if (throughHistory && replacedHref && location.href === replacedHref) {
@@ -190,7 +213,29 @@
         if (!panel || event.origin !== location.origin || event.source !== panel.frame.contentWindow) return;
         const data = event.data || {};
         if (data.type === 'adafin-web' && data.action === 'close') closePanel(Number(data.depth) || 0);
+        if (data.type === 'adafin-web' && data.action === 'fullscreen') setAppFullscreen(data.on === true);
     });
+
+    // The app's full screen, for the page in the panel: Jellyfin's apps hide their bars for it (the iPhone app its
+    // tab bar and status bar, the Android app the system bars). The app tells nothing back, so the state is kept
+    // here, and it ends with the panel and with Jellyfin web, so the app is never left without its bars.
+    let appFullscreen = false;
+    function setAppFullscreen(on) {
+        if (on === appFullscreen) return;
+        const method = on ? 'enableFullscreen' : 'disableFullscreen';
+        try {
+            const shell = window.NativeShell;
+            const bridge = window.ReactNativeWebView;
+            if (shell && typeof shell[method] === 'function') shell[method]();
+            // What the iPhone app's NativeShell posts, should Jellyfin web run there without it.
+            else if (bridge && typeof bridge.postMessage === 'function') bridge.postMessage(JSON.stringify({ event: method }));
+            else return;
+            appFullscreen = on;
+        } catch (error) {
+            warn(`could not ${on ? 'enter' : 'leave'} the app's full screen:`, error);
+        }
+    }
+    window.addEventListener('pagehide', () => setAppFullscreen(false));
     const leftPanel = () => {
         if (panel && !(history.state && history.state.adafinWeb === panel.token)) removePanel(true);
     };

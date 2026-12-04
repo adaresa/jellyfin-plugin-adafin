@@ -13,10 +13,15 @@
 import * as api from './api.js';
 import { library, series } from './views.js';
 import { reader } from './reader.js';
+import { icon } from './ui.js';
+import { Fullscreen, appFullscreen, browserFullscreen } from './fullscreen.js';
 
 const FROM_JELLYFIN_KEY = 'adafin-web-from';
 const container = document.getElementById('app');
 let view = null;
+// The address the page shows: a history step that only ends full screen keeps it.
+let shown = location.hash;
+const fullscreen = new Fullscreen({ app: appFullscreen(window), browser: browserFullscreen(document) });
 
 const entry = () => history.state || {};
 
@@ -38,8 +43,24 @@ function render() {
     const params = parse(location.hash);
     window.scrollTo(0, 0);
     view = params.view(container, nav, params);
+    shown = location.hash;
     document.title = view.title === 'Reader' ? document.title : `${view.title} · Adafin`;
+    showFullscreen();
 }
+
+/** Every full screen button: shown where full screen is possible, and saying what a press does. */
+function showFullscreen() {
+    const on = fullscreen.active;
+    for (const button of container.querySelectorAll('[data-action="fullscreen"]')) {
+        button.hidden = !fullscreen.available;
+        const label = on ? 'Exit full screen' : 'Full screen';
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.setAttribute('aria-pressed', String(on));
+        button.innerHTML = icon(on ? 'fullscreenExit' : 'fullscreen');
+    }
+}
+fullscreen.subscribe(showFullscreen);
 
 /** Remembers the scroll position in the entry being left, for when Back returns to it. */
 function keepScroll() {
@@ -54,8 +75,12 @@ const nav = {
     },
     /** To <hash>, the view above this one: Back when the browser came from there, else in place. */
     up(hash) {
-        if ((entry().depth || 0) > 0) history.back();
-        else {
+        // Full screen's own entry is passed over: it stands for no view of its own.
+        const over = fullscreen.over();
+        if ((entry().depth || 0) - over > 0) {
+            fullscreen.passing();
+            history.go(-(1 + over));
+        } else {
             history.replaceState(Object.assign({}, entry(), { scroll: 0 }), '', hash);
             render();
         }
@@ -63,6 +88,7 @@ const nav = {
     /** The address changes, the view stays (the reader's next chapter). */
     replace(hash) {
         history.replaceState(entry(), '', hash);
+        shown = location.hash;
     },
     reload: () => render(),
     restoreScroll() {
@@ -87,12 +113,28 @@ document.addEventListener('click', (event) => {
         api.signIn();
         return;
     }
+    if (event.target.closest('[data-action="fullscreen"]')) {
+        fullscreen.toggle();
+        return;
+    }
     const link = event.target.closest('a[href^="#/"]');
     if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     nav.go(link.getAttribute('href'));
 });
-window.addEventListener('popstate', render);
+window.addEventListener('popstate', () => {
+    if (!fullscreen.onPopState(shown)) render();
+});
+// Escape ends full screen before it closes anything. (Browsers mostly keep Escape for their own full screen; one
+// that passes it on still only leaves full screen.)
+window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && fullscreen.active) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        fullscreen.exit();
+    }
+}, true);
+window.addEventListener('pagehide', () => fullscreen.dispose());
 
 // The first entry: did the hook bring the browser here from Jellyfin web? (A reload keeps the entry's state.)
 if (!history.state) {
