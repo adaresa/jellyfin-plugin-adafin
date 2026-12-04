@@ -34,4 +34,10 @@ public sealed class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>Pages rendered at the same time, 1 to 4 (each holds one page: ~40 MB typical, ~270 MB at the limits). Read at start.</summary>
     public int ManhwaRenderThreads { get; set; } = 2;
+
+    /// <summary>
+    /// Comma-separated names of the Books libraries whose chapters Jellyfin web opens in the plugin's vertical-scroll
+    /// reader, while manhwa is on. Other libraries keep Jellyfin web's own reader. Empty switches the web reader off.
+    /// </summary>
+    public string WebReaderLibraries { get; set; } = "Manhwa";
 }

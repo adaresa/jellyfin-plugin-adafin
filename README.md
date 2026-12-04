@@ -62,6 +62,25 @@ progress is Jellyfin's user data, shared with Jellyfin's web reader.
 
 Contract: [docs/api.md](docs/api.md#manhwa-api-2).
 
+### Web reader
+
+Jellyfin web's own book reader fits each whole page to the screen's height, which leaves tall webtoon strips
+unreadable. With manhwa on, chapters in the libraries named under **Web reader libraries** (`Manhwa` by default)
+open instead in a vertical-scroll reader inside Jellyfin web, and in the official apps that show Jellyfin web.
+Every other library keeps Jellyfin web's own reader.
+
+- The plugin adds a script tag to Jellyfin web's page as Jellyfin serves it; the web folder is never written, and
+  no other plugin is needed. Browsers pick a change up on their next page load.
+- The script takes over Read, Resume and Play for those chapters (detail page, cards, menus). It opens at the saved
+  page (or the first, for Play from the beginning), loads tiles as they come near, saves the page while reading
+  and when the tab is hidden or closed, marks the chapter read at its end and offers the next one. Back and
+  Escape close it.
+- Progress is the same Jellyfin user data the app and Jellyfin web's reader use. Nothing is reported as playback.
+- If the reader can't open a chapter, or a Jellyfin web update hides what it hooks, Jellyfin web's own reader
+  opens as before.
+
+Contract: [docs/api.md](docs/api.md#web-reader).
+
 ## Develop
 
 Needs the .NET 10 SDK.

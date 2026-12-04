@@ -8,6 +8,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.Adafin.Api;
 using Jellyfin.Plugin.Adafin.Manhwa;
+using Jellyfin.Plugin.Adafin.WebReader;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -42,6 +43,9 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
     private readonly List<Book> _books = [];
     private readonly Dictionary<Guid, UserItemData> _data = [];
     private bool _enabled = true;
+    private string _readerLibraries = "Manhwa";
+    // Items in a Books library named "Comics"; every other item is in "Manhwa".
+    private readonly HashSet<Guid> _comics = [];
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
@@ -74,6 +78,7 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
             ("GetItemById", 2) => CanSee((User?)arguments[1]) ? Find((Guid)arguments[0]!) : null,
             ("GetItemById", 1) => Find((Guid)arguments[0]!),
             ("GetItemList", 1) => Query((InternalItemsQuery)arguments[0]!),
+            ("GetCollectionFolders", 1) => new List<Folder> { new() { Name = _comics.Contains(((BaseItem)arguments[0]!).Id) ? "Comics" : "Manhwa" } },
             ("GetPeople", 1) when arguments[0] is BaseItem item && item.Id == _series.Id =>
                 new List<PersonInfo> { new() { Name = "Test Writer", Type = PersonKind.Author } },
             ("GetPeople", 1) => new List<PersonInfo>(),
@@ -99,6 +104,8 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
         builder.Services.AddSingleton(new TileService(
             new TileCache(Path.Combine(_directory, "tiles"), () => 1L << 30, TimeProvider.System, NullLogger.Instance), 2, NullLogger.Instance));
         builder.Services.AddSingleton(new ManhwaSwitch(() => _enabled, () => false));
+        builder.Services.AddSingleton(library);
+        builder.Services.AddSingleton(new WebReaderSwitch(() => _enabled, () => _readerLibraries));
         builder.Services.AddControllers().AddApplicationPart(typeof(ManhwaController).Assembly);
         _app = builder.Build();
         _app.UseAuthentication();
@@ -267,6 +274,64 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
         _enabled = false;
         using var off = await Get("/adafin/v1/manhwa/library", _reader);
         Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheWebReaderOpensChaptersAndSeriesOfItsLibrariesOnly()
+    {
+        var opened = await Json($"/adafin/v1/manhwa/reader/{Id(_books[0].Id)}");
+        Assert.Equal(Id(_books[0].Id), (string)opened["chapterId"]!);
+        Assert.Equal(Id(_series.Id), (string)opened["series"]!["id"]!);
+        Assert.Equal([Id(_books[0].Id), Id(_books[1].Id)], opened["series"]!["chapters"]!.AsArray().Select(chapter => (string)chapter!["id"]!));
+        Assert.Equal(2, (int)opened["series"]!["chapters"]![1]!["pages"]!);
+
+        // A series opens at its resume chapter.
+        var series = await Json($"/adafin/v1/manhwa/reader/{Id(_series.Id)}");
+        Assert.Equal(Id(_books[1].Id), (string)series["chapterId"]!);
+        var oneShot = AddChapter("One Shot.cbz", _location, (720, 1000));
+        Assert.Equal(Id(oneShot.Id), (string)(await Json($"/adafin/v1/manhwa/reader/{Id(oneShot.Id)}"))["series"]!["id"]!);
+
+        // Another library's book, the library location, someone without access: Jellyfin web's own reader.
+        var comic = AddChapter("Comic.cbz", _location, (720, 1000));
+        _comics.Add(comic.Id);
+        foreach (var (path, user) in new[]
+                 {
+                     ($"reader/{Id(comic.Id)}", _reader), ($"reader/{Id(_location.Id)}", _reader),
+                     ($"reader/{Id(_books[0].Id)}", _outsider), ("reader/00000000000000000000000000000000", _reader),
+                 })
+        {
+            using var response = await Get("/adafin/v1/manhwa/" + path, user);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+        using (var anonymous = await Get($"/adafin/v1/manhwa/reader/{Id(_books[0].Id)}", null))
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        // Named in any case, among others.
+        _readerLibraries = " comics , MANHWA ";
+        Assert.Equal(Id(comic.Id), (string)(await Json($"/adafin/v1/manhwa/reader/{Id(comic.Id)}"))["chapterId"]!);
+        _readerLibraries = "";
+        using (var off = await Get($"/adafin/v1/manhwa/reader/{Id(_books[0].Id)}", _reader))
+            Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
+        _readerLibraries = "Manhwa";
+        _enabled = false;
+        using (var off = await Get($"/adafin/v1/manhwa/reader/{Id(_books[0].Id)}", _reader))
+            Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheReaderScriptIsAnonymousAndRevalidated()
+    {
+        using var script = await Get("/adafin/v1/web/reader.js", null);
+        Assert.Equal(HttpStatusCode.OK, script.StatusCode);
+        Assert.Equal("text/javascript", script.Content.Headers.ContentType!.MediaType);
+        Assert.True(script.Headers.CacheControl!.NoCache);
+        Assert.Equal($"\"{ReaderScript.Version}\"", script.Headers.ETag!.ToString());
+        Assert.Equal(ReaderScript.Content, await script.Content.ReadAsByteArrayAsync());
+        using (var unchanged = await Get("/adafin/v1/web/reader.js", null, script.Headers.ETag.ToString()))
+            Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
+        _readerLibraries = "";
+        using (var off = await Get("/adafin/v1/web/reader.js", null))
+            Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
     }
 
     [Fact]

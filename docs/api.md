@@ -206,6 +206,34 @@ both readers and every device agree. The plugin adds no progress route.
 - **Mark unread:** `{ "Played": false, "PlaybackPositionTicks": 0 }`, or `DELETE /UserPlayedItems/{chapterId}`.
 - Do not report reading through `/Sessions/Playing…`: Jellyfin marks a book finished when such a session stops.
 
+### `GET manhwa/reader/{id}`
+
+For the web reader: whether an item opens in it, and what it needs to start. `{id}` is a chapter, or a series
+folder (which opens at its `resume` chapter, else its first). `Cache-Control: private, no-cache`.
+
+```json
+{ "chapterId": "77d2…", "series": { "id": "4f0c…", "title": "A Series", "chapters": [ … ] } }
+```
+
+`series` is the same document as `manhwa/series/{id}`. **404** unless the item is in one of the admin's web reader
+libraries (by library name, case ignored) and the caller can see it, and while the web reader or manhwa is off.
+
+## Web reader
+
+Chapters in the admin's **web reader libraries** open in a vertical-scroll reader inside Jellyfin web instead of
+its own book reader. Switched on with manhwa and at least one library named; empty turns it off.
+
+- **Page:** a GET of Jellyfin web's page (`…/web`, `…/web/`, `…/web/index.html`, below any base URL) gets
+  `<script defer data-adafin-reader src="../adafin/v1/web/reader.js?v=…">` before `</head>`, from middleware ahead
+  of Jellyfin's own. The page is then `Cache-Control: no-cache` without validators; anything else is left as
+  Jellyfin serves it.
+- **`GET /adafin/v1/web/reader.js`:** the script, **anonymous** (it holds no data), `Cache-Control: no-cache` with
+  an `ETag` of its content. **404** while the web reader is off.
+- **Hook:** the script wraps Jellyfin web's `playbackManager.play`, found through webpack's chunk loader. For a
+  book or folder it asks `manhwa/reader/{id}`; on **404** or any failure Jellyfin web goes on as before.
+- **Data and progress:** the manhwa routes above with the signed-in user's token, and progress as
+  [above](#progress): the page while reading (debounced, and when the page is hidden), `Played` at the end.
+
 ## Home feed
 
 Home's **Continue** and **New for you** rows for the caller, merged on the server in the order the app merges them

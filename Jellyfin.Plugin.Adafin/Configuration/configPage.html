@@ -66,6 +66,11 @@
               <input id="ManhwaRenderThreads" type="number" is="emby-input" min="1" max="4" step="1" />
               <div class="fieldDescription">1 to 4. Each takes one CPU while it works and the memory for one page: about 40 MB for a typical strip, at most about 270 MB for the largest page allowed. Applies after a restart.</div>
             </div>
+            <div class="inputContainer">
+              <label class="inputLabel inputLabelUnfocused" for="WebReaderLibraries">Web reader libraries</label>
+              <input id="WebReaderLibraries" type="text" is="emby-input" placeholder="Manhwa" />
+              <div class="fieldDescription">Books libraries, by name and comma-separated, whose chapters Jellyfin web opens in a vertical-scroll reader. Other libraries keep Jellyfin web's own reader. Empty turns the web reader off. Browsers pick it up on their next page load.</div>
+            </div>
           </div>
           <div class="verticalSection">
             <h2 class="sectionTitle">Home</h2>
@@ -140,6 +145,7 @@
             field('ManhwaPreRender').checked = config.ManhwaPreRender;
             field('ManhwaCacheSizeGb').value = config.ManhwaCacheSizeGb;
             field('ManhwaRenderThreads').value = config.ManhwaRenderThreads;
+            field('WebReaderLibraries').value = config.WebReaderLibraries || '';
             field('HomeEnabled').checked = config.HomeEnabled;
             Dashboard.hideLoadingMsg();
           });
@@ -160,6 +166,7 @@
             config.ManhwaCacheSizeGb = Math.max(1, parseInt(field('ManhwaCacheSizeGb').value, 10) || 10);
             config.HomeEnabled = field('HomeEnabled').checked;
             config.ManhwaRenderThreads = Math.min(4, Math.max(1, parseInt(field('ManhwaRenderThreads').value, 10) || 2));
+            config.WebReaderLibraries = field('WebReaderLibraries').value.trim();
             ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
           });
           return false;

@@ -13,6 +13,8 @@
   <ItemGroup>
     <None Remove="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\configPage.html" />
+    <None Remove="WebReader\reader.js" />
+    <EmbeddedResource Include="WebReader\reader.js" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Jellyfin.Plugin.Adafin.Tests" />
