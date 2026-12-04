@@ -219,11 +219,13 @@ public sealed class HomeFeedService
         var hidden = latestExcludes.Concat(excludeLibraries).Distinct().ToArray();
         if (followed.Length > 0 && hidden.Length > 0)
         {
-            followed = _library.GetItemIds(new InternalItemsQuery(user)
+            // Every library kept out leaves no shows to ask: empty ancestors would mean no library filter at all.
+            var visible = VisibleLibraries(user, hidden);
+            followed = visible.Length == 0 ? [] : _library.GetItemIds(new InternalItemsQuery(user)
             {
                 IncludeItemTypes = [BaseItemKind.Series],
                 ItemIds = followed,
-                AncestorIds = VisibleLibraries(user, hidden),
+                AncestorIds = visible,
                 Recursive = true,
             }).ToArray();
         }

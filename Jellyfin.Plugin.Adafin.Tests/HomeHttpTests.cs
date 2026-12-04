@@ -201,7 +201,9 @@ public sealed class HomeHttpTests : IAsyncLifetime
         lock (_queries) _queries.Add(query);
         if (!Sees(query.User)) return [];
         // Followed shows kept to the libraries asked; otherwise the favourites.
-        if (query.ItemIds.Length > 0) return query.ItemIds.Where(series => query.AncestorIds.Contains(LibraryOf(series))).ToList();
+        // As in Jellyfin, no ancestors means no library filter.
+        if (query.ItemIds.Length > 0)
+            return query.ItemIds.Where(series => query.AncestorIds.Length == 0 || query.AncestorIds.Contains(LibraryOf(series))).ToList();
         Assert.True(query.IsFavorite);
         return [_other.Id];
     }
@@ -310,6 +312,19 @@ public sealed class HomeHttpTests : IAsyncLifetime
         Assert.Equal(2, _queries.Count(query => query.IsPlayed == false));
         Assert.Equal(2, (await Entries("new")).Count); // shares the first, unfiltered lookups
         Assert.Equal(2, _queries.Count(query => query.IsPlayed == false));
+    }
+
+    [Fact]
+    public async Task HidingEveryLibraryLeavesNoEpisodesToAskFor()
+    {
+        // One library kept out of "latest" in Jellyfin, the other hidden in the app: none left.
+        _viewer.SetPreference(PreferenceKind.LatestItemExcludes, [_animeLibrary.Id]);
+        var entries = await Entries("new?excludeLibraries=" + Id(_tvLibrary.Id));
+        Assert.DoesNotContain(_queries, query => query.IsPlayed == false);
+        Assert.DoesNotContain(_queries, query => query.ItemIds.Length > 0);
+        // Only the next up that arrived after the last watch is offered, as the app's own merge does; no arrivals.
+        Assert.DoesNotContain(Id(_arrived.Id), entries.Select(Shown));
+        Assert.DoesNotContain(Id(_animeNew.Id), entries.Select(Shown));
     }
 
     [Theory]
