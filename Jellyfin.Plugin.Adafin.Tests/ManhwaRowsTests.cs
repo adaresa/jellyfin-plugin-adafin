@@ -50,6 +50,33 @@ public sealed class ManhwaRowsTests
     }
 
     [Fact]
+    public void Recently_Added_stops_reading_chapters_at_the_cap()
+    {
+        // One series with a long unread backlog, as when the user hides played chapters: never enough series.
+        var series = Guid.NewGuid();
+        var starts = new List<int>();
+        var found = ManhwaRows.GatherSeries(start =>
+        {
+            starts.Add(start);
+            return (Enumerable.Repeat(series, ManhwaRows.Batch).ToArray(), ManhwaRows.Batch);
+        }, 16);
+        Assert.Equal([series], found);
+        Assert.Equal(ManhwaRows.MaxChapters, starts.Count * ManhwaRows.Batch);
+
+        // A short library ends the walk at its end; enough series end it at once.
+        starts.Clear();
+        ManhwaRows.GatherSeries(start => { starts.Add(start); return ([series], 1); }, 16);
+        Assert.Equal([0], starts);
+        starts.Clear();
+        ManhwaRows.GatherSeries(start =>
+        {
+            starts.Add(start);
+            return (Enumerable.Range(0, ManhwaRows.Batch).Select(_ => Guid.NewGuid()).ToArray(), ManhwaRows.Batch);
+        }, 16);
+        Assert.Equal([0], starts);
+    }
+
+    [Fact]
     public void Options_follow_the_query_as_Jellyfin_builds_them()
     {
         var options = ManhwaRowsFilter.Options(new Dictionary<string, object?>
@@ -131,6 +158,40 @@ public sealed class ManhwaRowsTests
     }
 
     [Fact]
+    public async Task Another_users_rows_are_Jellyfins_unless_an_administrator_asks()
+    {
+        var other = Guid.NewGuid();
+        var rows = new FakeRows { Latest = [new BaseItemDto()] };
+        var args = new Dictionary<string, object?> { ["userId"] = other, ["parentId"] = Manhwa, ["limit"] = 16 };
+        var run = await Latest(rows, args);
+        Assert.True(run.Next, "Jellyfin's action decides, and refuses a non-administrator");
+        Assert.Null(rows.Asked);
+
+        run = await Latest(rows, new(args), administrator: true);
+        Assert.False(run.Next);
+        Assert.Equal((other, Manhwa, 16), rows.Asked);
+
+        // Their own user ID, given explicitly, is fine.
+        run = await Latest(rows, new(args) { ["userId"] = User });
+        Assert.False(run.Next);
+        Assert.Equal((User, Manhwa, 16), rows.Asked);
+    }
+
+    [Fact]
+    public async Task Another_users_Resume_is_left_as_Jellyfin_answers()
+    {
+        var rows = new FakeRows();
+        var items = new[] { Item(Guid.NewGuid(), 1), Item(Guid.NewGuid(), 2), Item(Guid.NewGuid(), 3) };
+        rows.Series[items[0].Id] = rows.Series[items[1].Id] = Guid.NewGuid();
+        var run = await Resume(rows, items, start: 1, limit: 1, userId: Guid.NewGuid());
+        Assert.Equal(1, run.Seen["startIndex"]);
+        Assert.Same(run.Original, run.Result);
+
+        var mine = await Resume(rows, items, start: 0, limit: 5, userId: User);
+        Assert.Equal(2, mine.Result.TotalRecordCount);
+    }
+
+    [Fact]
     public async Task Other_routes_pass_untouched()
     {
         var rows = new FakeRows { Throws = true };
@@ -146,11 +207,14 @@ public sealed class ManhwaRowsTests
         Assert.Equal(2, context.ActionArguments["limit"]);
     }
 
-    private static (ActionExecutingContext Context, ActionContext Action) Context(string controller, string action, Dictionary<string, object?> args)
+    private static (ActionExecutingContext Context, ActionContext Action) Context(
+        string controller, string action, Dictionary<string, object?> args, bool administrator = false)
     {
+        // As Jellyfin's authentication handler sets them.
         var http = new DefaultHttpContext
         {
-            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", User.ToString())], "test")),
+            User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("Jellyfin-UserId", User.ToString()), new Claim(ClaimTypes.Role, administrator ? "Administrator" : "User")], "test")),
         };
         var context = new ActionContext(http, new RouteData(), new ControllerActionDescriptor
             { ControllerName = controller, ActionName = action }, new ModelStateDictionary());
@@ -160,9 +224,9 @@ public sealed class ManhwaRowsTests
     private sealed record ResumeRun(Dictionary<string, object?> Seen, QueryResult<BaseItemDto> Original, QueryResult<BaseItemDto> Result);
 
     /// <summary>A Resume call for rows <paramref name="items"/>, Jellyfin paging what it is asked for.</summary>
-    private static async Task<ResumeRun> Resume(FakeRows rows, BaseItemDto[] items, int start, int limit)
+    private static async Task<ResumeRun> Resume(FakeRows rows, BaseItemDto[] items, int start, int limit, Guid? userId = null)
     {
-        var (context, action) = Context("Items", "GetResumeItemsLegacy", new() { ["userId"] = User, ["startIndex"] = start, ["limit"] = limit });
+        var (context, action) = Context("Items", "GetResumeItemsLegacy", new() { ["userId"] = userId ?? User, ["startIndex"] = start, ["limit"] = limit });
         var seen = new Dictionary<string, object?>();
         QueryResult<BaseItemDto>? original = null;
         ActionExecutedContext? executed = null;
@@ -178,9 +242,9 @@ public sealed class ManhwaRowsTests
         return new ResumeRun(seen, original!, (QueryResult<BaseItemDto>)((ObjectResult)executed!.Result!).Value!);
     }
 
-    private static async Task<(bool Next, IActionResult? Result)> Latest(FakeRows rows, Dictionary<string, object?> args)
+    private static async Task<(bool Next, IActionResult? Result)> Latest(FakeRows rows, Dictionary<string, object?> args, bool administrator = false)
     {
-        var (context, action) = Context("UserLibrary", "GetLatestMedia", args);
+        var (context, action) = Context("UserLibrary", "GetLatestMedia", args, administrator);
         var next = false;
         await new ManhwaRowsFilter(rows, NullLogger<ManhwaRowsFilter>.Instance).OnActionExecutionAsync(context, () =>
         {

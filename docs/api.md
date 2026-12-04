@@ -265,7 +265,8 @@ switched off, the page stays at its address and Jellyfin web is as shipped.
   (`#/details?id=`), the hook asks `web/locate/{id}` and, on a match, replaces that view with the page's.
 - **Header:** for a user who can see a hook library (their `UserViews`, each Books view asked of `web/locate/{id}`),
   a **Manhwa** button (`menu_book`) before Search in the header Jellyfin web shows (its app bar, or the classic
-  header) opens the page's library. Added again whenever Jellyfin web redraws its header.
+  header) opens the page's library. Added again whenever Jellyfin web redraws its header. A failed check is asked
+  again up to six times in about two and a half minutes.
 - **Play:** it wraps Jellyfin web's `playbackManager.play`, found through webpack's chunk loader, so Read, Resume and
   Play on a matching chapter open the page's reader (play from the beginning opens at page 0).
 - **Apps:** in the official apps and installed web apps the page opens in a full-screen frame over Jellyfin web,
@@ -376,6 +377,11 @@ other players):
 - **Latest** (`/Items/Latest`, `/Users/{userId}/Items/Latest`) with a `ParentId` of a hook library the user can see,
   and `IncludeItemTypes` empty or with `Book` or `Folder`: the library's **series** (folders), newest first by their
   newest chapter, at most `Limit` (20 by default), with Jellyfin's `IsPlayed` and the user's "hide played in
-  latest". The DTOs are Jellyfin's own for the query's `Fields`, image and user-data options.
+  latest". Series are found from the library's newest 2,000 such chapters at most (Jellyfin keeps no newest-chapter
+  date on a folder), so a series whose newest qualifying chapter is older than those is left out. The DTOs are
+  Jellyfin's own for the query's `Fields`, image and user-data options.
+- **User:** the signed-in user, or the `userId` asked for when it is theirs or the caller is an administrator, as
+  Jellyfin decides it. A request for another user's row by anyone else goes to Jellyfin's own action untouched (which
+  refuses it).
 - Any other request, and any failure, is Jellyfin's response as it is. Chapters that are a series of their own (a
   CBZ at the library's root) stay as they are.

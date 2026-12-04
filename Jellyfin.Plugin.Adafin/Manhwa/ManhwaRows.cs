@@ -47,7 +47,14 @@ public sealed class ManhwaRows(
     ManhwaRowsSwitch rows) : IManhwaRows
 {
     /// <summary>Chapters read at a time, newest first, while gathering series for Recently Added.</summary>
-    private const int Batch = 500;
+    public const int Batch = 500;
+
+    /// <summary>
+    /// The most chapters read for one Recently Added row. Jellyfin keeps no newest-chapter date on a plain folder,
+    /// so series are found through their chapters; when fewer series than asked for qualify (the user's played
+    /// chapters hidden, say), the walk stops here rather than reading the whole library on every home load.
+    /// </summary>
+    public const int MaxChapters = 2_000;
 
     public bool Enabled => rows.Enabled;
 
@@ -66,9 +73,7 @@ public sealed class ManhwaRows(
             || !rows.Covers(library.Name)) return null;
         if (!isPlayed.HasValue && user.HidePlayedInLatest) isPlayed = false;
 
-        var keys = new List<Guid>();
-        var seen = new HashSet<Guid>();
-        for (var start = 0; keys.Count < limit; start += Batch)
+        var keys = GatherSeries(start =>
         {
             var chapters = library.GetItemList(new InternalItemsQuery(user)
             {
@@ -80,11 +85,28 @@ public sealed class ManhwaRows(
                 StartIndex = start,
                 Limit = Batch,
             });
-            keys.AddRange(NewestSeries(chapters.Where(ManhwaCatalog.IsChapter).Select(catalog.SeriesKey), limit - keys.Count, seen));
-            if (chapters.Count < Batch) break;
-        }
+            return (chapters.Where(ManhwaCatalog.IsChapter).Select(catalog.SeriesKey).ToArray(), chapters.Count);
+        }, limit);
         var items = keys.Select(key => libraryManager.GetItemById<BaseItem>(key, user)).OfType<BaseItem>().ToArray();
         return dtoService.GetBaseItemDtos(items, options, user);
+    }
+
+    /// <summary>
+    /// Up to <paramref name="limit"/> series, newest first, from chapters read newest first in batches of
+    /// <see cref="Batch"/>: <paramref name="batch"/> gives, for a start index, its chapters' series and how many
+    /// chapters it read. Stops at the limit, at the library's end or after <see cref="MaxChapters"/> chapters.
+    /// </summary>
+    public static IReadOnlyList<Guid> GatherSeries(Func<int, (IReadOnlyList<Guid> Series, int Read)> batch, int limit)
+    {
+        var keys = new List<Guid>();
+        var seen = new HashSet<Guid>();
+        for (var start = 0; keys.Count < limit && start < MaxChapters; start += Batch)
+        {
+            var (series, read) = batch(start);
+            keys.AddRange(NewestSeries(series, limit - keys.Count, seen));
+            if (read < Batch) break;
+        }
+        return keys;
     }
 
     /// <summary>

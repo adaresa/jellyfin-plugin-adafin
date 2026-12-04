@@ -19,11 +19,14 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
     /// <summary>Just inside the Continue Watching filter: it pages what this one leaves, as Jellyfin would.</summary>
     public const int FilterOrder = int.MinValue + 1;
 
+    /// <summary>Jellyfin's role claim for administrators (Jellyfin.Api's <c>UserRoles.Administrator</c>).</summary>
+    private const string AdministratorRole = "Administrator";
+
     public int Order => FilterOrder;
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
-        if (!rows.Enabled || context.ActionDescriptor is not ControllerActionDescriptor descriptor)
+        if (!rows.Enabled || context.ActionDescriptor is not ControllerActionDescriptor descriptor || Caller(context) is not { } user)
         {
             await next();
             return;
@@ -34,7 +37,7 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
             await Resume(context, next);
             return;
         case ("UserLibrary", "GetLatestMedia" or "GetLatestMediaLegacy"):
-            if (!Latest(context)) await next();
+            if (!Latest(context, user)) await next();
             return;
         default:
             await next();
@@ -69,16 +72,28 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
         result.Value = new QueryResult<BaseItemDto>(start, items.Count, page.ToArray());
     }
 
+    /// <summary>
+    /// The user the request is for, as Jellyfin's <c>RequestHelpers.GetUserId</c> decides it: the signed-in user,
+    /// or the <c>userId</c> asked for when that is the same user or the caller is an administrator. Null otherwise
+    /// (another user's row asked for by a non-administrator, or no user): then the filter stays out of the way and
+    /// Jellyfin's action gives its own answer, a refusal included.
+    /// </summary>
+    public static Guid? Caller(ActionExecutingContext context)
+    {
+        var principal = context.HttpContext.User;
+        var signedIn = Guid.TryParse(principal.FindFirst("Jellyfin-UserId")?.Value, out var id) ? id : Guid.Empty;
+        if (Argument<Guid?>(context.ActionArguments, "userId") is not { } requested || requested == Guid.Empty)
+            return signedIn == Guid.Empty ? null : signedIn;
+        return requested == signedIn || principal.IsInRole(AdministratorRole) ? requested : null;
+    }
+
     /// <summary>Answers Recently Added for a manhwa library with its series. False: Jellyfin answers.</summary>
-    private bool Latest(ActionExecutingContext context)
+    private bool Latest(ActionExecutingContext context, Guid user)
     {
         var arguments = context.ActionArguments;
         if (Argument<Guid?>(arguments, "parentId") is not { } parentId || parentId == Guid.Empty) return false;
         var types = Argument<BaseItemKind[]>(arguments, "includeItemTypes") ?? [];
         if (types.Length > 0 && !types.Contains(BaseItemKind.Book) && !types.Contains(BaseItemKind.Folder)) return false;
-        var user = Argument<Guid?>(arguments, "userId") is { } requested && requested != Guid.Empty ? requested
-            : Guid.TryParse(context.HttpContext.User.FindFirst("Jellyfin-UserId")?.Value, out var id) ? id : Guid.Empty;
-        if (user == Guid.Empty) return false;
         try
         {
             var latest = rows.Latest(user, parentId, Argument<int?>(arguments, "limit") ?? 20, Argument<bool?>(arguments, "isPlayed"), Options(arguments));
