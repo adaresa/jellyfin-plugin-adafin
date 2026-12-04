@@ -239,9 +239,11 @@ reader. Switched on with manhwa.
   it, at the saved page).
 - **Sign-in:** the page shares Jellyfin web's origin and reads the session Jellyfin web keeps in the browser
   (`localStorage.jellyfin_credentials`, the server matched by `System/Info/Public`). Data calls send that token.
-  With no session, or on **401**, it opens Jellyfin web's sign-in and returns to the same view after it.
-- **Progress:** as [above](#progress): the page while reading (debounced, and when the page is hidden), `Played` at
-  the end of a chapter.
+  With no session, or on **401**, it opens Jellyfin web's sign-in and returns to the same view after it; once per
+  browser session until a call works, then it asks instead.
+- **Progress:** as [above](#progress), in order: the page a chapter opens at, the page while reading (debounced,
+  and at once when the page is hidden or the chapter is left), and `Played` once the end of the chapter is in view
+  after the user has read on (an end already in view on opening doesn't count).
 
 ### The hook
 
