@@ -244,6 +244,12 @@ reader. Switched on with manhwa.
 - **Progress:** as [above](#progress), in order: the page a chapter opens at, the page while reading (debounced,
   and at once when the page is hidden or the chapter is left), and `Played` once the end of the chapter is in view
   after the user has read on (an end already in view on opening doesn't count).
+- **Full screen:** a button on every view, where full screen is possible. In Jellyfin's apps it uses the app's own
+  (`NativeShell.enableFullscreen()`, as Jellyfin web does for video): the iPhone app hides its tab bar and status
+  bar, the Android app the system bars, and both may turn the screen sideways (Android always; iPhone while the
+  app's Rotation Lock setting is on). It stays on across views and adds a history entry, so Back ends it in place
+  before going anywhere; it ends when the page or panel closes. Elsewhere it is the browser's Fullscreen API, which
+  the browser ends on Escape or Back. Where neither exists (Safari on iPhone) there is no button.
 
 ### The hook
 
@@ -257,10 +263,17 @@ switched off, the page stays at its address and Jellyfin web is as shipped.
 - **`GET /adafin/web/hook.js`:** **anonymous**, `no-cache` with an `ETag`. **404** while the hook is off.
 - **Routes:** when Jellyfin web shows a library (`#/books?topParentId=`), a folder (`#/list?parentId=`) or an item
   (`#/details?id=`), the hook asks `web/locate/{id}` and, on a match, replaces that view with the page's.
+- **Header:** for a user who can see a hook library (their `UserViews`, each Books view asked of `web/locate/{id}`),
+  a **Manhwa** button (`menu_book`) before Search in the header Jellyfin web shows (its app bar, or the classic
+  header) opens the page's library. Added again whenever Jellyfin web redraws its header. A failed check is asked
+  again up to six times in about two and a half minutes.
 - **Play:** it wraps Jellyfin web's `playbackManager.play`, found through webpack's chunk loader, so Read, Resume and
   Play on a matching chapter open the page's reader (play from the beginning opens at page 0).
 - **Apps:** in the official apps and installed web apps the page opens in a full-screen frame over Jellyfin web,
-  with a history entry so Back closes it.
+  with a history entry so Back closes it. While it is open, the Android app's back button is a plain step back in
+  history (the app would otherwise ask Jellyfin web's router, which quits the app on Jellyfin's home and loses track
+  of steps inside the frame). The page's full screen goes through the hook, which turns the app's full screen off
+  again when the frame closes or Jellyfin web unloads.
 - On **404** or any failure, Jellyfin web goes on as before. "Open in Jellyfin" on the page sends a chapter back to
   Jellyfin web's own reader for that tab.
 
@@ -351,3 +364,24 @@ Not a route. When the admin turns it on, Jellyfin's own Resume endpoints (`/User
 `/Users/{userId}/Items/Resume`) leave out a new movie or episode until one playback of it has had three minutes
 of observed play. Pagination and `TotalRecordCount` are computed after the filter. Saved positions, watched state
 and Next Up are never changed. Details: the [README](../README.md#continue-watching).
+
+## Manhwa home rows
+
+Not a route. With manhwa on and **Show manhwa by series in Jellyfin's home rows** on (the default), Jellyfin's own
+home rows treat the hook libraries' chapters as shows' episodes, for every client (Jellyfin web, the official apps,
+other players):
+
+- **Resume** (`/UserItems/Resume`, `/Users/{userId}/Items/Resume`): of the chapters of one series, only the one
+  read last stays, in its place. Jellyfin is asked for the whole row; `StartIndex`, `Limit` and
+  `TotalRecordCount` are applied after. Everything else in the row is as Jellyfin has it.
+- **Latest** (`/Items/Latest`, `/Users/{userId}/Items/Latest`) with a `ParentId` of a hook library the user can see,
+  and `IncludeItemTypes` empty or with `Book` or `Folder`: the library's **series** (folders), newest first by their
+  newest chapter, at most `Limit` (20 by default), with Jellyfin's `IsPlayed` and the user's "hide played in
+  latest". Series are found from the library's newest 2,000 such chapters at most (Jellyfin keeps no newest-chapter
+  date on a folder), so a series whose newest qualifying chapter is older than those is left out. The DTOs are
+  Jellyfin's own for the query's `Fields`, image and user-data options.
+- **User:** the signed-in user, or the `userId` asked for when it is theirs or the caller is an administrator, as
+  Jellyfin decides it. A request for another user's row by anyone else goes to Jellyfin's own action untouched (which
+  refuses it).
+- Any other request, and any failure, is Jellyfin's response as it is. Chapters that are a series of their own (a
+  CBZ at the library's root) stay as they are.

@@ -4,7 +4,7 @@
  */
 
 import * as api from './api.js';
-import { esc, icon, plural, chapterName, chapterStatus, newChapters, unitRow, chapterHref, stateView, errorState } from './ui.js';
+import { esc, icon, plural, chapterName, chapterStatus, newChapters, unitRow, chapterHref, stateView, errorState, fullscreenButton } from './ui.js';
 import { forgetSeries } from './views.js';
 import { Progress, ScrollOrigin, swipedOn } from './progress.js';
 
@@ -53,6 +53,7 @@ class Reader {
             <div class="chrome top">
                 <button class="icon-button" type="button" data-action="close" title="Back" aria-label="Back">${icon('back')}</button>
                 <div class="titles"><div class="chapter-title"></div><div class="series-title"></div></div>
+                ${fullscreenButton()}
                 <button class="icon-button" type="button" data-action="chapters" title="Chapters" aria-label="Chapters">${icon('list')}</button>
             </div>
             <div class="chrome bottom"><div class="inner">

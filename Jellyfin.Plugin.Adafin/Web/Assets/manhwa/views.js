@@ -6,7 +6,7 @@
 import * as api from './api.js';
 import {
     esc, icon, plural, chapterName, chapterList, lastReadAt, newChapters, chapterStatus, unitRow, seriesHref,
-    chapterHref, errorState,
+    chapterHref, errorState, fullscreenButton,
 } from './ui.js';
 
 const SORT_KEY = 'adafin-web-sort';
@@ -79,7 +79,7 @@ export function library(container, nav) {
         '<div class="card"><div class="art skeleton"></div><div class="skeleton" style="height:10px;width:70%;margin-top:10px"></div><div class="skeleton" style="height:10px;width:45%;margin-top:6px"></div></div>').join('');
 
     container.innerHTML = `<div class="view library-view">
-        <header class="topbar">${jellyfinLink()}<h1>Manhwa</h1></header>
+        <header class="topbar">${jellyfinLink()}<h1>Manhwa</h1>${fullscreenButton()}</header>
         <main class="content">
             <div class="section-head first"><div class="skeleton" style="width:120px;height:18px"></div></div>
             <div class="row">${skeletonCards}</div>
@@ -172,7 +172,7 @@ export function series(container, nav, params) {
 
     container.innerHTML = `<div class="view series-view">
         <header class="topbar clear"><button class="icon-button" type="button" data-action="up" title="Library" aria-label="Library">${icon('back')}</button>
-            <div class="bar-title"></div>
+            <div class="bar-title"></div>${fullscreenButton()}
             <button class="icon-button" type="button" data-action="leave" title="Back to Jellyfin" aria-label="Back to Jellyfin">${icon('home')}</button></header>
         <main class="content"><div class="spinner" style="margin-top:calc(var(--safe-top) + 120px)"></div></main></div>`;
     const main = container.querySelector('main');

@@ -5,7 +5,8 @@
  *
  *  - a hook library, or a folder in one (home tile, drawer entry, library page): the page's library;
  *  - a series folder: the page's series; a chapter's detail page (Continue Reading, search): the page's reader;
- *  - Read, Resume or Play on a chapter (detail page, cards, menus): the page's reader.
+ *  - Read, Resume or Play on a chapter (detail page, cards, menus): the page's reader;
+ *  - a Manhwa button in Jellyfin web's header, for users who can see a hook library: the page's library.
  *
  * The plugin decides which items are manhwa (adafin/v1/web/locate/{id}); anything it does not know, and any
  * failure, stays Jellyfin web's. In a browser tab the page replaces Jellyfin web; in Jellyfin's apps and an
@@ -144,7 +145,7 @@
         const host = document.createElement('div');
         host.id = 'adafinWebPanel';
         host.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#101010;'
-            + 'padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)';
+            + 'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
         const frame = document.createElement('iframe');
         frame.title = 'Manhwa';
         frame.src = url;
@@ -158,7 +159,29 @@
         // Jellyfin web's address stays; Back (and Android's back button) closes the panel once the page's own
         // entries are used up.
         history.pushState(Object.assign({}, history.state, { adafinWeb: token }), '');
+        takeAppBack();
         frame.focus();
+    }
+
+    /**
+     * The Android app's back button runs NavigationHelper.goBack, which asks Jellyfin web's router: on Jellyfin's home
+     * the router says there is no way back and the app quits, and a step back inside the panel is one the router never
+     * sees, so it waits for it and every later press is lost. While the panel is open, back is a plain step back in
+     * history: through the page's views, then out of the panel.
+     */
+    function takeAppBack() {
+        const helper = window.NavigationHelper;
+        if (!helper || typeof helper.goBack !== 'function' || helper.goBack.adafinWeb) return;
+        const goBack = helper.goBack;
+        const panelBack = function () {
+            if (panel) {
+                history.back();
+                return undefined;
+            }
+            return goBack.apply(this, arguments);
+        };
+        panelBack.adafinWeb = true;
+        helper.goBack = panelBack;
     }
 
     /**
@@ -169,6 +192,7 @@
         if (!panel) return;
         const { host, overflow, replacedHref } = panel;
         panel = null;
+        setAppFullscreen(false);
         host.remove();
         document.body.style.overflow = overflow;
         if (throughHistory && replacedHref && location.href === replacedHref) {
@@ -190,7 +214,29 @@
         if (!panel || event.origin !== location.origin || event.source !== panel.frame.contentWindow) return;
         const data = event.data || {};
         if (data.type === 'adafin-web' && data.action === 'close') closePanel(Number(data.depth) || 0);
+        if (data.type === 'adafin-web' && data.action === 'fullscreen') setAppFullscreen(data.on === true);
     });
+
+    // The app's full screen, for the page in the panel: Jellyfin's apps hide their bars for it (the iPhone app its
+    // tab bar and status bar, the Android app the system bars). The app tells nothing back, so the state is kept
+    // here, and it ends with the panel and with Jellyfin web, so the app is never left without its bars.
+    let appFullscreen = false;
+    function setAppFullscreen(on) {
+        if (on === appFullscreen) return;
+        const method = on ? 'enableFullscreen' : 'disableFullscreen';
+        try {
+            const shell = window.NativeShell;
+            const bridge = window.ReactNativeWebView;
+            if (shell && typeof shell[method] === 'function') shell[method]();
+            // What the iPhone app's NativeShell posts, should Jellyfin web run there without it.
+            else if (bridge && typeof bridge.postMessage === 'function') bridge.postMessage(JSON.stringify({ event: method }));
+            else return;
+            appFullscreen = on;
+        } catch (error) {
+            warn(`could not ${on ? 'enter' : 'leave'} the app's full screen:`, error);
+        }
+    }
+    window.addEventListener('pagehide', () => setAppFullscreen(false));
     const leftPanel = () => {
         if (panel && !(history.state && history.state.adafinWeb === panel.token)) removePanel(true);
     };
@@ -414,10 +460,106 @@
         }
     }
 
+    // --- The header button -----------------------------------------------------------------------------------
+
+    // Whether the signed-in user can see a hook library: asked once per user, through their Books views. A failed
+    // check (Jellyfin restarting, say) is asked again a few times, 5 s apart and doubling: about 2.5 minutes.
+    const HEADER_ID = 'adafinWebHeaderButton';
+    const HEADER_CHECKS = 6;
+    const HEADER_RETRY_MS = 5000;
+    let headerUser = null;
+    let headerState = 'none'; // none | due | checking | failed | shown | hidden
+    let headerChecks = 0;
+    let headerRetryAt = 0;
+
+    async function seesHookLibrary() {
+        const api = apiClient();
+        const url = api.getUrl('UserViews', { userId: api.getCurrentUserId() });
+        const response = await fetch(url, { headers: authHeaders(), cache: 'no-cache' });
+        if (!response.ok) throw new Error(`HTTP ${response.status} for views`);
+        const views = ((await response.json()).Items || []).filter((view) => view.CollectionType === 'books');
+        for (const view of views) {
+            const location = await locate(view.Id);
+            if (location && location.view === 'library') return true;
+        }
+        return false;
+    }
+
+    /**
+     * Where the button goes: before Search in the header Jellyfin web shows. Its newer layout has an app bar (MUI)
+     * and keeps the classic header hidden; the classic layout shows only the classic one.
+     */
+    function headerSlot() {
+        const shown = (element) => element && element.getClientRects().length > 0 && element.getBoundingClientRect().width > 0;
+        const search = document.querySelector('header a[href="#/search"]');
+        if (shown(search)) return { parent: search.parentElement, before: search, look: search };
+        const right = document.querySelector('.skinHeader .headerRight');
+        if (shown(right)) return { parent: right, before: right.querySelector('.headerSearchButton'), look: null };
+        return null;
+    }
+
+    /**
+     * Keeps the button in the header, beside Jellyfin's own and as one of them: the app bar's button classes, or
+     * the classic header's, with the same icon font. Checked with the address, a few times a second, so a header
+     * drawn again gets it back.
+     */
+    function headerButton() {
+        const user = signedIn() ? apiClient().getCurrentUserId() : null;
+        if (user !== headerUser) {
+            headerUser = user;
+            headerState = user ? 'due' : 'none';
+            headerChecks = 0;
+        }
+        if (headerState === 'due' || (headerState === 'failed' && Date.now() >= headerRetryAt)) {
+            headerState = 'checking';
+            headerChecks++;
+            seesHookLibrary().then((sees) => {
+                if (headerUser !== user) return;
+                headerState = sees ? 'shown' : 'hidden';
+                headerButton();
+            }, (error) => {
+                if (headerUser !== user) return;
+                warn('could not check for manhwa libraries:', error);
+                if (headerChecks >= HEADER_CHECKS) {
+                    headerState = 'hidden';
+                    return;
+                }
+                headerState = 'failed';
+                headerRetryAt = Date.now() + HEADER_RETRY_MS * 2 ** (headerChecks - 1);
+            });
+        }
+        const shown = headerState === 'shown';
+        const existing = document.getElementById(HEADER_ID);
+        const slot = shown ? headerSlot() : null;
+        if (!slot) {
+            if (existing && !shown) existing.remove();
+            return;
+        }
+        const kind = slot.look ? 'app' : 'classic';
+        if (existing && existing.parentElement === slot.parent && existing.dataset.header === kind) return;
+        if (existing) existing.remove();
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.id = HEADER_ID;
+        button.dataset.header = kind;
+        if (slot.look) {
+            button.className = slot.look.className;
+        } else {
+            button.setAttribute('is', 'paper-icon-button-light');
+            button.className = 'headerButton headerButtonRight paper-icon-button-light';
+        }
+        button.title = 'Manhwa';
+        button.setAttribute('aria-label', 'Manhwa');
+        button.innerHTML = '<span class="material-icons menu_book" aria-hidden="true"></span>';
+        button.addEventListener('click', () => openPage('#/', false));
+        slot.parent.insertBefore(button, slot.before && slot.before.parentElement === slot.parent ? slot.before : null);
+    }
+
     // Jellyfin web moves between views with history.pushState, which no event reports: the address is checked on
     // every history event and a few times a second, rather than patching Jellyfin web's history.
     let address = location.href;
     const onAddress = () => {
+        headerButton();
         if (location.href === address) return;
         address = location.href;
         tryHook();

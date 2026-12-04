@@ -46,4 +46,10 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// web's own views and reader. Empty switches the hook off.
     /// </summary>
     public string WebHookLibraries { get; set; } = "Manhwa";
+
+    /// <summary>
+    /// In Jellyfin's own home rows, for every client: Continue Reading keeps the chapter read last of each series in
+    /// the libraries above, and their Recently Added lists series instead of chapters. Applies while manhwa is on.
+    /// </summary>
+    public bool ManhwaRowsGrouped { get; set; } = true;
 }

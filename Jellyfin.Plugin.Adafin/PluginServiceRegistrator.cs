@@ -54,6 +54,14 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             () => Plugin.CurrentConfiguration.WebHookLibraries));
         services.AddSingleton<IStartupFilter, HookInjection>();
 
+        // Manhwa in Jellyfin's own home rows (Continue Reading, Recently Added), for every client, switched per call.
+        services.AddSingleton(new ManhwaRowsSwitch(
+            () => Plugin.CurrentConfiguration.ManhwaEnabled && Plugin.CurrentConfiguration.ManhwaRowsGrouped,
+            () => Plugin.CurrentConfiguration.WebHookLibraries));
+        services.AddSingleton<IManhwaRows, ManhwaRows>();
+        services.AddSingleton<ManhwaRowsFilter>();
+        services.Configure<MvcOptions>(options => options.Filters.AddService<ManhwaRowsFilter>(ManhwaRowsFilter.FilterOrder));
+
         // Home reads its switch per call too.
         services.AddSingleton(new HomeSwitch(() => Plugin.CurrentConfiguration.HomeEnabled));
         services.AddSingleton(provider => new HomeHides(
