@@ -63,8 +63,8 @@
             </div>
             <div class="inputContainer">
               <label class="inputLabel inputLabelUnfocused" for="ManhwaRenderThreads">Pages cut at once</label>
-              <input id="ManhwaRenderThreads" type="number" is="emby-input" min="1" max="8" step="1" />
-              <div class="fieldDescription">Each takes one CPU and up to about 40 MB while it works. Applies after a restart.</div>
+              <input id="ManhwaRenderThreads" type="number" is="emby-input" min="1" max="4" step="1" />
+              <div class="fieldDescription">1 to 4. Each takes one CPU while it works and the memory for one page: about 40 MB for a typical strip, at most about 270 MB for the largest page allowed. Applies after a restart.</div>
             </div>
           </div>
           <div>
@@ -147,7 +147,7 @@
             config.ManhwaEnabled = field('ManhwaEnabled').checked;
             config.ManhwaPreRender = field('ManhwaPreRender').checked;
             config.ManhwaCacheSizeGb = Math.max(1, parseInt(field('ManhwaCacheSizeGb').value, 10) || 10);
-            config.ManhwaRenderThreads = Math.min(8, Math.max(1, parseInt(field('ManhwaRenderThreads').value, 10) || 2));
+            config.ManhwaRenderThreads = Math.min(4, Math.max(1, parseInt(field('ManhwaRenderThreads').value, 10) || 2));
             ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
           });
           return false;

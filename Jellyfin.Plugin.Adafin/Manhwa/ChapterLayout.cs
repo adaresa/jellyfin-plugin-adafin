@@ -5,8 +5,10 @@ public sealed class ChapterLayout
 {
     private readonly int[] _firstTile;
 
+    /// <exception cref="ChapterUnreadableException">The pages would cut into too many tiles.</exception>
     public ChapterLayout(string version, IReadOnlyList<(int Width, int Height)> pages)
     {
+        TileLayout.Check(pages);
         Version = version;
         Pages = pages;
         Tiles = TileLayout.Tiles(pages);

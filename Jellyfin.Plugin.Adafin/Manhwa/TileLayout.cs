@@ -21,6 +21,12 @@ public static class TileLayout
     /// <summary>Bump when the cutting rules change, so old tiles are rendered again.</summary>
     public const int Revision = 1;
 
+    /// <summary>A page cut into more tiles than this is refused: 64 tiles is a 720 × 102,400 strip.</summary>
+    public const int MaxTilesPerPage = 64;
+
+    /// <summary>A chapter with more tiles than this is refused, so a layout never grows without bound.</summary>
+    public const int MaxTilesPerChapter = 4096;
+
     /// <summary>The page's output size: scaled down to <see cref="MaxWidth"/> when wider, otherwise as is.</summary>
     public static (int Width, int Height) OutputSize(int width, int height)
     {
@@ -28,6 +34,31 @@ public static class TileLayout
         if (width <= MaxWidth) return (width, height);
         var scaled = (int)Math.Max(1, Math.Round(height * (double)MaxWidth / width, MidpointRounding.AwayFromZero));
         return (MaxWidth, scaled);
+    }
+
+    /// <summary>How many tiles the page is cut into, without building them.</summary>
+    public static long TileCount(int width, int height)
+    {
+        var (outWidth, outHeight) = OutputSize(width, height);
+        var maxHeight = Math.Max(1L, (long)Math.Floor(outWidth * MaxAspect));
+        return (outHeight + maxHeight - 1) / maxHeight;
+    }
+
+    /// <summary>
+    /// Refuses a chapter whose pages would cut into too many tiles (a page far taller than it is wide, or a
+    /// huge chapter), before any tile is built.
+    /// </summary>
+    public static void Check(IReadOnlyList<(int Width, int Height)> pages)
+    {
+        if (pages.Count > MaxTilesPerChapter) throw new ChapterUnreadableException($"The chapter has more than {MaxTilesPerChapter} pages.");
+        long total = 0;
+        for (var page = 0; page < pages.Count; page++)
+        {
+            var count = TileCount(pages[page].Width, pages[page].Height);
+            if (count > MaxTilesPerPage) throw new ChapterUnreadableException($"Page {page} is too tall for its width.");
+            total += count;
+        }
+        if (total > MaxTilesPerChapter) throw new ChapterUnreadableException($"The chapter has more than {MaxTilesPerChapter} tiles.");
     }
 
     /// <summary>

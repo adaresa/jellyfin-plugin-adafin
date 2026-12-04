@@ -97,7 +97,8 @@ public sealed class ManhwaController(
             // A versioned URL never changes; an unversioned one may after the chapter is replaced.
             Response.Headers.CacheControl = version is null ? "private, no-cache" : ImmutableCache;
             var etag = new EntityTagHeaderValue("\"" + tile.Layout.Version + "-" + index.ToString(CultureInfo.InvariantCulture) + "\"");
-            return PhysicalFile(tile.File.FullName, MediaTypeNames.Image.Jpeg, lastModified: null, entityTag: etag);
+            // An open stream: eviction may remove the file meanwhile without breaking the response. MVC disposes it.
+            return File(tile.Stream, MediaTypeNames.Image.Jpeg, lastModified: null, entityTag: etag);
         }
         catch (Exception ex) when (ex is StaleVersionException or FileNotFoundException)
         {
@@ -115,9 +116,13 @@ public sealed class ManhwaController(
     private ContentResult Json<T>(T value) =>
         Content(JsonSerializer.Serialize(value, ManhwaDocuments.Json), MediaTypeNames.Application.Json);
 
-    private ObjectResult Unreadable(Guid chapter, ChapterUnreadableException ex)
+    // Written as text, not an object result: the tile route produces only JPEG, so content negotiation would
+    // turn an object into a 406.
+    private ContentResult Unreadable(Guid chapter, ChapterUnreadableException ex)
     {
         logger.LogWarning(ex, "Manhwa chapter {Chapter} is unreadable", chapter);
-        return StatusCode(StatusCodes.Status422UnprocessableEntity, new { error = "chapter_unreadable" });
+        var result = Json(new { error = "chapter_unreadable" });
+        result.StatusCode = StatusCodes.Status422UnprocessableEntity;
+        return result;
     }
 }

@@ -109,13 +109,13 @@ public sealed class CapabilitiesTests
             ManhwaEnabled = true,
             ExternalFeatures = """
                 { "manhwa": { "api": 1, "library": "/lib", "offline": true,
-                              "also": [ { "api": 2, "base": "/elsewhere" }, { "api": 3, "base": "/future" }, 7 ] } }
+                              "also": [ { "api": 2, "base": "/elsewhere" }, { "api": 3, "base": "/future" }, { "note": "kept" }, 7 ] } }
                 """,
         });
         var manhwa = features["manhwa"]!.AsObject();
         Assert.Equal(1, (int)manhwa["api"]!);
         Assert.Equal("/lib", (string)manhwa["library"]!);
-        Assert.Equal("""[{"api":3,"base":"/future"},{"api":2,"base":"manhwa"}]""", manhwa["also"]!.ToJsonString());
+        Assert.Equal("""[{"api":3,"base":"/future"},{"note":"kept"},{"api":2,"base":"manhwa"}]""", manhwa["also"]!.ToJsonString());
     }
 
     [Theory]

@@ -237,6 +237,18 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
         await File.WriteAllTextAsync(broken.Path, "not a zip");
         using (var response = await Get($"/adafin/v1/manhwa/chapters/{Id(broken.Id)}/pages", _reader))
             Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var huge = AddChapter("Chapter 4.cbz", (720, 100));
+        TestImages.Cbz(huge.Path, ("001.png", TestImages.PngHeader(1080, 900_000)));
+        using (var response = await Get($"/adafin/v1/manhwa/chapters/{Id(huge.Id)}/pages", _reader))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            Assert.Equal("chapter_unreadable", (string)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["error"]!);
+        }
+        using (var response = await Get($"/adafin/v1/manhwa/chapters/{Id(huge.Id)}/tiles/0", _reader))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            Assert.Equal("chapter_unreadable", (string)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["error"]!);
+        }
         // A series folder is not a chapter, and a chapter in a folder is not a series.
         using (var response = await Get($"/adafin/v1/manhwa/chapters/{Id(_series.Id)}/pages", _reader))
             Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);

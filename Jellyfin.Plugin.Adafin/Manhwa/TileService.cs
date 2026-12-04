@@ -9,83 +9,119 @@ public sealed class StaleVersionException() : Exception("The chapter changed; fe
 
 /// <summary>
 /// Layouts and tiles for chapters: served from <see cref="TileCache"/>, rendered on a miss, and rendered ahead in
-/// the background when chapters are added. Renders are limited to a few at a time and decode one page each, so
-/// memory stays bounded. Concurrent requests for the same page share one render.
+/// the background when chapters are added. Renders are limited to a few at a time and decode one page each, within
+/// <see cref="TileRenderer.MaxDecodePixels"/>, so memory stays bounded. Concurrent requests for the same page share
+/// one render, and a chapter or page found unreadable is remembered for its file version, not tried again.
 /// </summary>
 public sealed class TileService : IDisposable
 {
-    /// <summary>Layouts kept in memory; past this the memo starts over (each is a few kilobytes).</summary>
-    private const int MaxRememberedLayouts = 2048;
+    /// <summary>Pages rendered at once, at most: each can hold ~100 MB while it works.</summary>
+    public const int MaxRenderThreads = 4;
+
+    /// <summary>How long a chapter's file is trusted to be unchanged before a tile request looks at it again.</summary>
+    public static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(10);
+
+    /// <summary>Layouts (and failures) kept in memory; past this the memo starts over (each is a few kilobytes).</summary>
+    private const int MaxRemembered = 2048;
 
     /// <summary>Rough size of q80 tiles per source pixel, to judge whether a chapter fits before rendering it ahead.</summary>
     public const double EstimatedBytesPerPixel = 0.3;
 
     private readonly TileCache _cache;
     private readonly ILogger _logger;
+    private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _renders;
-    private readonly ConcurrentDictionary<Guid, ChapterLayout> _current = new();
+    private readonly ConcurrentDictionary<Guid, Known> _current = new();
+    private readonly ConcurrentDictionary<string, ChapterUnreadableException> _failures = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task>> _pageRenders = new(StringComparer.Ordinal);
     private readonly Channel<(Guid Item, string Path)> _queue = Channel.CreateUnbounded<(Guid, string)>(new() { SingleReader = true });
     private readonly ConcurrentDictionary<Guid, byte> _queued = new();
     private readonly CancellationTokenSource _stopping = new();
     private Task? _worker;
 
-    public TileService(TileCache cache, int renderThreads, ILogger logger)
+    public TileService(TileCache cache, int renderThreads, ILogger logger, TimeProvider? clock = null)
     {
         _cache = cache;
         _logger = logger;
-        _renders = new SemaphoreSlim(Math.Clamp(renderThreads, 1, 8));
+        _clock = clock ?? TimeProvider.System;
+        _renders = new SemaphoreSlim(Math.Clamp(renderThreads, 1, MaxRenderThreads));
     }
 
     public TileCache Cache => _cache;
 
     /// <summary>The chapter's layout for its file as it is now. Stats the file; reads it only on a miss.</summary>
+    /// <exception cref="ChapterUnreadableException">The file is not a readable chapter (remembered for this version).</exception>
     public async Task<ChapterLayout> LayoutAsync(Guid item, string path, CancellationToken cancellationToken)
     {
         var version = await Task.Run(() => ChapterArchive.Version(path), cancellationToken).ConfigureAwait(false);
-        if (_current.TryGetValue(item, out var known) && known.Version == version) return known;
+        var now = _clock.GetTimestamp();
+        if (_current.TryGetValue(item, out var known) && known.Layout.Version == version)
+        {
+            _current[item] = known with { CheckedAt = now };
+            return known.Layout;
+        }
+        var failureKey = TileCache.Name(item, version) + ":layout";
+        if (_failures.TryGetValue(failureKey, out var failed)) throw failed;
+        // A replaced chapter's old tiles are never served again, and renders still running for them write nothing.
+        _cache.Invalidate(item, keep: version);
         var layout = _cache.ReadLayout(item, version);
         if (layout is null)
         {
-            layout = await Task.Run(() =>
+            try
             {
-                using var archive = ChapterArchive.Open(path);
-                return new ChapterLayout(version, archive.PageSizes());
-            }, cancellationToken).ConfigureAwait(false);
+                layout = await Task.Run(() =>
+                {
+                    using var archive = ChapterArchive.Open(path);
+                    return new ChapterLayout(version, archive.PageSizes());
+                }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ChapterUnreadableException ex)
+            {
+                Remember(failureKey, ex);
+                throw;
+            }
             _cache.WriteLayout(item, layout);
         }
-        // A replaced chapter's old tiles are never served again.
-        _cache.Invalidate(item, keep: version);
-        if (_current.Count >= MaxRememberedLayouts) _current.Clear();
-        _current[item] = layout;
+        if (_current.Count >= MaxRemembered) _current.Clear();
+        _current[item] = new Known(layout, now);
         return layout;
     }
 
     /// <summary>
-    /// The tile's file, rendering its page first when needed. With <paramref name="version"/>, the tile of that
-    /// version, or <see cref="StaleVersionException"/> when the file has changed since.
+    /// The tile, open for reading, rendering its page first when needed; null when <paramref name="index"/> is out
+    /// of range. With <paramref name="version"/>, the tile of that version, or <see cref="StaleVersionException"/>
+    /// when the chapter's file is no longer that version. The file is looked at again when it was last seen more
+    /// than <see cref="FreshFor"/> ago, so a replaced chapter stops serving its old version within seconds.
     /// </summary>
-    public async Task<(ChapterLayout Layout, FileInfo File)?> TileAsync(Guid item, string path, string? version, int index, CancellationToken cancellationToken)
+    public async Task<(ChapterLayout Layout, FileStream Stream)?> TileAsync(Guid item, string path, string? version, int index, CancellationToken cancellationToken)
     {
         ChapterLayout layout;
-        if (version is null) layout = await LayoutAsync(item, path, cancellationToken).ConfigureAwait(false);
-        else if (_current.TryGetValue(item, out var known) && known.Version == version) layout = known;
+        if (version is not null && _current.TryGetValue(item, out var known) && known.Layout.Version == version
+            && _clock.GetElapsedTime(known.CheckedAt) < FreshFor)
+        {
+            layout = known.Layout;
+        }
         else
         {
             layout = await LayoutAsync(item, path, cancellationToken).ConfigureAwait(false);
-            if (layout.Version != version) throw new StaleVersionException();
+            if (version is not null && layout.Version != version) throw new StaleVersionException();
         }
         if (index < 0 || index >= layout.Tiles.Count) return null;
-        if (_cache.Tile(item, layout.Version, index) is { } hit) return (layout, hit);
-        await RenderPageAsync(item, path, layout, layout.Tiles[index].Page).WaitAsync(cancellationToken).ConfigureAwait(false);
-        var file = _cache.Tile(item, layout.Version, index) ?? throw new IOException("The rendered tile is missing.");
-        return (layout, file);
+        // Pinned, eviction cannot take the tile between rendering and opening it; only a replacement can.
+        using (_cache.Pin(item, layout.Version))
+        {
+            if (_cache.OpenTile(item, layout.Version, index) is { } hit) return (layout, hit);
+            await RenderPageAsync(item, path, layout, layout.Tiles[index].Page).WaitAsync(cancellationToken).ConfigureAwait(false);
+            var stream = _cache.OpenTile(item, layout.Version, index) ?? throw new StaleVersionException();
+            return (layout, stream);
+        }
     }
 
     /// <summary>Renders one page's tiles, once however many callers ask at the same time.</summary>
     public Task RenderPageAsync(Guid item, string path, ChapterLayout layout, int page)
     {
         var key = TileCache.Name(item, layout.Version) + ":" + page;
+        if (_failures.TryGetValue(key, out var failed)) return Task.FromException(failed);
         var render = _pageRenders.GetOrAdd(key, _ => new Lazy<Task>(() => RenderAsync(item, path, layout, page, key)));
         return render.Value;
     }
@@ -119,10 +155,33 @@ public sealed class TileService : IDisposable
                 _renders.Release();
             }
         }
+        catch (StaleVersionException)
+        {
+            // The file changed under this layout: the next request looks at it again.
+            if (_current.TryGetValue(item, out var known) && known.Layout.Version == layout.Version) _current.TryRemove(item, out _);
+            throw;
+        }
+        catch (ChapterUnreadableException ex)
+        {
+            Remember(key, ex);
+            _logger.LogWarning(ex, "Page {Page} of chapter {Item} is unreadable", page, item);
+            throw;
+        }
+        catch (FileNotFoundException)
+        {
+            _current.TryRemove(item, out _);
+            throw;
+        }
         finally
         {
             _pageRenders.TryRemove(key, out _);
         }
+    }
+
+    private void Remember(string key, ChapterUnreadableException failure)
+    {
+        if (_failures.Count >= MaxRemembered) _failures.Clear();
+        _failures[key] = failure;
     }
 
     /// <summary>Queues a chapter to be rendered ahead. Never blocks: library scans call this.</summary>
@@ -191,11 +250,13 @@ public sealed class TileService : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             var first = layout.FirstTile(page);
-            if (_cache.Tile(item, layout.Version, first) is not null) continue;
+            if (_cache.HasTile(item, layout.Version, first)) continue;
             await RenderPageAsync(item, path, layout, page).ConfigureAwait(false);
         }
         return true;
     }
+
+    private sealed record Known(ChapterLayout Layout, long CheckedAt);
 
     public void Dispose()
     {

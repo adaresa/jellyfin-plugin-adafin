@@ -22,6 +22,10 @@ public sealed class TileCache
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _pins = new(StringComparer.Ordinal);
+
+    // The one version of each item that may be written, once an invalidation has named it ("" for none), so a
+    // render still running for a replaced or removed chapter cannot bring its tiles back.
+    private readonly ConcurrentDictionary<Guid, string> _live = new();
     private readonly Func<long> _maxBytes;
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
@@ -79,7 +83,7 @@ public sealed class TileCache
             Touch(Name(item, version));
             return new ChapterLayout(version, pages.Select(page => (page[0], page[1])).ToArray());
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ChapterUnreadableException)
         {
             return null;
         }
@@ -88,7 +92,7 @@ public sealed class TileCache
     public void WriteLayout(Guid item, ChapterLayout layout)
     {
         var stored = new StoredLayout { Version = layout.Version, Pages = layout.Pages.Select(page => new[] { page.Width, page.Height }).ToArray() };
-        Write(Name(item, layout.Version), LayoutFile, JsonSerializer.SerializeToUtf8Bytes(stored));
+        Write(item, layout.Version, LayoutFile, JsonSerializer.SerializeToUtf8Bytes(stored));
     }
 
     /// <summary>The tile's file when it is on disk, counting as an access; otherwise null.</summary>
@@ -101,7 +105,33 @@ public sealed class TileCache
         return file;
     }
 
-    public void WriteTile(Guid item, string version, int index, byte[] jpeg) => Write(Name(item, version), TileFile(index), jpeg);
+    /// <summary>
+    /// The tile opened for reading, counting as an access; null when it is not on disk. An open file is still
+    /// readable after eviction removes it, so a response never loses its file halfway.
+    /// </summary>
+    public FileStream? OpenTile(Guid item, string version, int index)
+    {
+        var name = Name(item, version);
+        try
+        {
+            var stream = new FileStream(Path.Combine(Root, name, TileFile(index)), FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            Touch(name);
+            return stream;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Whether the tile is on disk, without counting as an access.</summary>
+    public bool HasTile(Guid item, string version, int index) => File.Exists(Path.Combine(Root, Name(item, version), TileFile(index)));
+
+    public void WriteTile(Guid item, string version, int index, byte[] jpeg) => Write(item, version, TileFile(index), jpeg);
+
+    /// <summary>Whether <paramref name="version"/> may still be written: no invalidation has named another.</summary>
+    public bool IsLive(Guid item, string version) => !_live.TryGetValue(item, out var live) || live == version;
 
     /// <summary>How many of the version's tiles are on disk.</summary>
     public int TileCount(Guid item, string version)
@@ -113,6 +143,7 @@ public sealed class TileCache
     /// <summary>Removes every version of the item except <paramref name="keep"/> (all when null).</summary>
     public void Invalidate(Guid item, string? keep = null)
     {
+        _live[item] = keep ?? string.Empty;
         foreach (var version in Versions(item).ToArray())
             if (version != keep) Delete(Name(item, version));
     }
@@ -142,8 +173,10 @@ public sealed class TileCache
         }
     }
 
-    private void Write(string name, string file, byte[] bytes)
+    private void Write(Guid item, string version, string file, byte[] bytes)
     {
+        if (!IsLive(item, version)) return;
+        var name = Name(item, version);
         var directory = Path.Combine(Root, name);
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, file);
@@ -155,6 +188,8 @@ public sealed class TileCache
         _entries.AddOrUpdate(name, _ => new Entry(bytes.Length, now, now),
             (_, entry) => entry with { Bytes = entry.Bytes + bytes.Length - previous, LastAccess = now, Touched = now });
         Interlocked.Add(ref _totalBytes, bytes.Length - previous);
+        // Invalidated while this was written: take it away again.
+        if (!IsLive(item, version)) Delete(name);
         Evict();
     }
 

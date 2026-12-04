@@ -52,7 +52,9 @@ progress is Jellyfin's user data, shared with Jellyfin's web reader.
 - Tiles are cut in the background when a chapter is added, while the cache has room, and otherwise on first read.
   They live in `data/adafin/manhwa-tiles`; the size bound (10 GB by default) removes the chapters read least
   recently first. A replaced chapter file gets new tiles.
-- Cutting uses Jellyfin's own image library, a few pages at a time (two by default), one page in memory each.
+- Cutting uses Jellyfin's own image library, a few pages at a time (two by default, at most four), one page in
+  memory each: about 40 MB for a typical strip, at most about 270 MB for the largest page allowed. Pages beyond
+  the limits in the API docs are refused instead.
 
 Contract: [docs/api.md](docs/api.md#manhwa-api-2).
 

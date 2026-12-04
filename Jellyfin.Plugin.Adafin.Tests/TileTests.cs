@@ -113,6 +113,7 @@ public sealed class TileTests : IDisposable
         // A 2.5 MB page: the size comes from a 256 KB prefix of a stored entry.
         var path = Path.Combine(_directory, "big.cbz");
         var page = TestImages.NoisyPage(720, 3000);
+        Assert.True(page.Length > 600_000);
         Assert.True(page.Length > 256 * 1024);
         TestImages.Cbz(path, ("001.jpg", page));
         using var archive = ChapterArchive.Open(path);
@@ -208,12 +209,17 @@ public sealed class TileTests : IDisposable
         Assert.Equal(7, layout.FirstTile(1));
         // The reader asks for several tiles of one page at once: one render serves them all.
         var results = await Task.WhenAll(Enumerable.Range(0, 7).Select(i => service.TileAsync(item, path, layout.Version, i, CancellationToken.None)));
-        Assert.All(results, result => Assert.True(result!.Value.File.Length > 0));
+        foreach (var result in results)
+        {
+            Assert.True(result!.Value.Stream.Length > 0);
+            await result.Value.Stream.DisposeAsync();
+        }
         Assert.Equal(7, service.Cache.TileCount(item, layout.Version));
         Assert.Null(await service.TileAsync(item, path, layout.Version, 8, CancellationToken.None));
-        var written = results[0]!.Value.File.LastWriteTimeUtc;
+        var written = service.Cache.Tile(item, layout.Version, 0)!.LastWriteTimeUtc;
         var again = await service.TileAsync(item, path, null, 0, CancellationToken.None);
-        Assert.Equal(written, again!.Value.File.LastWriteTimeUtc);
+        await again!.Value.Stream.DisposeAsync();
+        Assert.Equal(written, service.Cache.Tile(item, layout.Version, 0)!.LastWriteTimeUtc);
     }
 
     [Fact]
@@ -223,11 +229,11 @@ public sealed class TileTests : IDisposable
         using var service = new TileService(NewCache(100_000_000), 1, NullLogger.Instance);
         var item = Guid.NewGuid();
         var before = await service.LayoutAsync(item, path, CancellationToken.None);
-        await service.TileAsync(item, path, before.Version, 0, CancellationToken.None);
+        await (await service.TileAsync(item, path, before.Version, 0, CancellationToken.None))!.Value.Stream.DisposeAsync();
 
         TestImages.Cbz(path, ("001.jpg", TestImages.Page(720, 1000)));
         File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(5));
-        // Tile requests trust the version they name; the next pages call (or library scan) notices the change.
+        // A pages call notices the change at once; tile requests within seconds (see the next tests).
         var after = await service.LayoutAsync(item, path, CancellationToken.None);
         await Assert.ThrowsAsync<StaleVersionException>(() => service.TileAsync(item, path, before.Version, 0, CancellationToken.None));
         Assert.NotEqual(before.Version, after.Version);
@@ -246,6 +252,117 @@ public sealed class TileTests : IDisposable
         File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(5));
         // Not rendered yet: the render reads the file, finds it changed and refuses rather than mix versions.
         await Assert.ThrowsAsync<StaleVersionException>(() => service.TileAsync(item, path, before.Version, 0, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task AnOldVersionIsRefusedOnceTheServerLooksAgainEvenWhenItsTilesWereCached()
+    {
+        var path = Chapter("seen-again.cbz", (720, 3000));
+        using var service = new TileService(NewCache(100_000_000), 1, NullLogger.Instance, _clock);
+        var item = Guid.NewGuid();
+        var before = await service.LayoutAsync(item, path, CancellationToken.None);
+        await (await service.TileAsync(item, path, before.Version, 0, CancellationToken.None))!.Value.Stream.DisposeAsync();
+        TestImages.Cbz(path, ("001.jpg", TestImages.Page(720, 1000)));
+        File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddMinutes(5));
+        _clock.Now += TileService.FreshFor + TimeSpan.FromSeconds(1);
+        await Assert.ThrowsAsync<StaleVersionException>(() => service.TileAsync(item, path, before.Version, 0, CancellationToken.None));
+        Assert.DoesNotContain(before.Version, service.Cache.Versions(item));
+    }
+
+    [Fact]
+    public async Task AnInvalidatedVersionIsNotWrittenBackByARenderStillRunning()
+    {
+        var cache = NewCache(100_000_000);
+        var item = Guid.NewGuid();
+        cache.Invalidate(item, keep: "new");
+        cache.WriteTile(item, "old", 0, new byte[10]);
+        cache.WriteTile(item, "new", 0, new byte[10]);
+        Assert.Equal(["new"], cache.Versions(item));
+        cache.Invalidate(item);
+        cache.WriteTile(item, "new", 1, new byte[10]);
+        Assert.Empty(cache.Versions(item));
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public void JpegsOverTheDecodeCapAreScaledAndOtherFormatsRefused()
+    {
+        // A JPEG decoder offers eighths: 1080 × 30,000 (32.4 MP) decodes at 6/8.
+        SKSizeI Eighths(float scale) { var n = (int)Math.Ceiling(scale * 8); return new SKSizeI(1080 * n / 8, 30_000 * n / 8); }
+        Assert.Equal(new SKSizeI(810, 22_500), TileRenderer.DecodeSize(new SKSizeI(1080, 30_000), scalable: true, Eighths));
+        Assert.Null(TileRenderer.DecodeSize(new SKSizeI(1080, 30_000), scalable: false, Eighths));
+        Assert.Equal(new SKSizeI(720, 10_500), TileRenderer.DecodeSize(new SKSizeI(720, 10_500), scalable: false, Eighths));
+        Assert.Null(TileRenderer.DecodeSize(new SKSizeI(100_000, 100_000), scalable: true, _ => new SKSizeI(12_500, 12_500)));
+    }
+
+    [Theory]
+    [InlineData(1080, 900_000)] // decodes to ~3.9 GB: refused from the header alone
+    [InlineData(1600, 60_000)]
+    [InlineData(1, 1_000_000)] // tiny to decode, but 500,000 tiles
+    public void APageTooLargeOrTooTallIsRefusedBeforeDecoding(int width, int height)
+    {
+        var page = TestImages.PngHeader(width, height);
+        Assert.True(page.Length < 100);
+        var path = Path.Combine(_directory, $"huge-{width}.cbz");
+        TestImages.Cbz(path, ("001.png", page));
+        using var archive = ChapterArchive.Open(path);
+        Assert.Throws<ChapterUnreadableException>(() => archive.PageSizes());
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        Assert.Throws<ChapterUnreadableException>(() => TileRenderer.Render(page));
+        Assert.True(GC.GetTotalAllocatedBytes(precise: true) - before < 10_000_000);
+    }
+
+    [Fact]
+    public void AChapterOfTooManyTilesIsRefused()
+    {
+        Assert.Throws<ChapterUnreadableException>(() => new ChapterLayout("v", Enumerable.Repeat((720, 102_401), 1).ToArray()));
+        Assert.Equal(64, new ChapterLayout("v", [(720, 102_400)]).Tiles.Count);
+        Assert.Throws<ChapterUnreadableException>(() => new ChapterLayout("v", Enumerable.Repeat((720, 100_000), 70).ToArray()));
+        Assert.Throws<ChapterUnreadableException>(() => new ChapterLayout("v", Enumerable.Repeat((720, 100), TileLayout.MaxTilesPerChapter + 1).ToArray()));
+    }
+
+    [Fact]
+    public async Task ADamagedEntryIsUnreadableAndRememberedForItsVersion()
+    {
+        // An entry that runs past the end of the file, as in a cut-off copy: refused when the layout is read.
+        var path = Path.Combine(_directory, "truncated.cbz");
+        TestImages.Cbz(path, ("001.jpg", TestImages.NoisyPage(720, 3000)), ("002.jpg", TestImages.Page(720, 1000)));
+        TestImages.TruncateFirstEntry(path);
+        using (var archive = ChapterArchive.Open(path))
+            Assert.Throws<ChapterUnreadableException>(() => archive.ReadPage(0));
+        using var service = new TileService(NewCache(100_000_000), 1, NullLogger.Instance);
+        var item = Guid.NewGuid();
+        var once = await Assert.ThrowsAsync<ChapterUnreadableException>(() => service.LayoutAsync(item, path, CancellationToken.None));
+        Assert.Same(once, await Assert.ThrowsAsync<ChapterUnreadableException>(() => service.LayoutAsync(item, path, CancellationToken.None)));
+
+        // A deflated page damaged past the part the layout reads: it fails when rendered, and only once.
+        var broken = Path.Combine(_directory, "broken-page.cbz");
+        var page = TestImages.NoisyPage(720, 3000);
+        Assert.True(page.Length > 600_000);
+        TestImages.Cbz(broken, System.IO.Compression.CompressionLevel.Optimal, ("001.jpg", page), ("002.jpg", TestImages.Page(720, 1000)));
+        TestImages.DamageFirstEntryTail(broken);
+        var other = Guid.NewGuid();
+        var layout = await service.LayoutAsync(other, broken, CancellationToken.None);
+        var failed = await Assert.ThrowsAsync<ChapterUnreadableException>(() => service.TileAsync(other, broken, layout.Version, 0, CancellationToken.None));
+        Assert.Same(failed, await Assert.ThrowsAsync<ChapterUnreadableException>(() => service.TileAsync(other, broken, layout.Version, 1, CancellationToken.None)));
+        // The other page is fine.
+        await (await service.TileAsync(other, broken, layout.Version, layout.FirstTile(1), CancellationToken.None))!.Value.Stream.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task AnOpenTileSurvivesEviction()
+    {
+        var path = Chapter("evicted.cbz", (720, 1000));
+        using var service = new TileService(NewCache(100_000_000), 1, NullLogger.Instance);
+        var item = Guid.NewGuid();
+        var tile = (await service.TileAsync(item, path, null, 0, CancellationToken.None))!.Value;
+        service.Cache.Invalidate(item);
+        Assert.Empty(service.Cache.Versions(item));
+        var bytes = new byte[tile.Stream.Length];
+        await tile.Stream.ReadExactlyAsync(bytes);
+        await tile.Stream.DisposeAsync();
+        using var bitmap = TestImages.Decode(bytes);
+        Assert.Equal(720, bitmap.Width);
     }
 
     [Fact]

@@ -61,7 +61,8 @@ same name. The document is public: never put keys or tokens here.
 older apps behind. With manhwa switched on:
 
 - An external `manhwa` entry whose `api` is a whole number other than 2 stays the outer entry, and the plugin's
-  api 2 entry is added to its `also` (replacing any api 2 entry listed there):
+  api 2 entry is added to its `also`. Entries listed there at api 2 are replaced; other objects are kept, and
+  anything that is not an object is dropped:
 
   ```json
   "manhwa": { "api": 1, "library": "…", "also": [ { "api": 2, "base": "manhwa" } ] }
@@ -179,7 +180,12 @@ headers are read once. `Cache-Control: private, no-cache`.
 into the fewest tiles no taller than 20⁄9 of its width (1,600 px for a 720-wide strip), of near-equal height (they
 differ by at most a pixel). A page that fits is one tile. Transparent areas are white.
 
-**422** `{ "error": "chapter_unreadable" }` when the file is not a readable CBZ of images.
+**422** `{ "error": "chapter_unreadable" }` when the file is not a readable CBZ of images, or is beyond the
+server's limits, checked from image headers before anything is decoded:
+
+- a page over 24 megapixels (a JPEG that large is decoded at a smaller scale instead, if one fits);
+- a page cut into more than 64 tiles (a strip taller than about 64 phone screens);
+- a chapter of more than 4,096 tiles.
 
 ### `GET manhwa/chapters/{id}/tiles/{n}?v={version}`
 
@@ -189,7 +195,9 @@ first request, and kept on the server's disk.
 - With `v` equal to the chapter's version: `Cache-Control: private, max-age=31536000, immutable`. Without `v`:
   `private, no-cache`. Both carry a strong `ETag` and answer `If-None-Match` with **304**. No range requests.
 - **404** when `n` is out of range, or when `v` names a version the server no longer has (the chapter was
-  replaced): fetch `pages` again.
+  replaced; noticed within about 10 seconds): fetch `pages` again.
+- **422** `{ "error": "chapter_unreadable" }` when the tile's page cannot be read or decoded. The server
+  remembers the failure for that version of the chapter and answers at once next time.
 
 ### Progress
 

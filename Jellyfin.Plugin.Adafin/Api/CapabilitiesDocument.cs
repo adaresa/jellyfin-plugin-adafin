@@ -40,7 +40,8 @@ public static class CapabilitiesDocument
 
     /// <summary>
     /// Offers manhwa api 2. An admin's external <c>manhwa</c> entry at another api (the older bridge) stays the
-    /// entry older apps read, and api 2 is listed in its <c>also</c>; otherwise api 2 is the entry.
+    /// entry older apps read, and api 2 is listed in its <c>also</c> (replacing an api 2 entry there; entries that
+    /// are not objects are dropped); otherwise api 2 is the entry.
     /// </summary>
     private static void AddManhwa(JsonObject features)
     {
@@ -50,7 +51,7 @@ public static class CapabilitiesDocument
             var also = new JsonArray();
             if (external["also"] is JsonArray listed)
                 foreach (var entry in listed)
-                    if (entry is JsonObject other && Api(other) is { } otherApi && otherApi != ManhwaApi) also.Add(other.DeepClone());
+                    if (entry is JsonObject other && Api(other) != ManhwaApi) also.Add(other.DeepClone());
             also.Add(own);
             external["also"] = also;
             return;

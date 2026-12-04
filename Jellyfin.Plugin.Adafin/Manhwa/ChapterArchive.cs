@@ -54,7 +54,7 @@ public sealed class ChapterArchive : IDisposable
             }
             return archive;
         }
-        catch (InvalidDataException ex)
+        catch (Exception ex) when (IsArchiveFailure(ex))
         {
             stream?.Dispose();
             throw new ChapterUnreadableException("The chapter is not a valid zip archive.", ex);
@@ -79,11 +79,17 @@ public sealed class ChapterArchive : IDisposable
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)).AsSpan(0, 8));
     }
 
-    /// <summary>Every page's source size, from image headers where possible.</summary>
+    /// <summary>
+    /// Every page's source size, from image headers where possible. Refuses, before anything is decoded, a chapter
+    /// with too many pages or tiles and a page too large to decode (<see cref="TileRenderer.MaxDecodePixels"/>).
+    /// </summary>
     public IReadOnlyList<(int Width, int Height)> PageSizes()
     {
+        if (_pages.Count > TileLayout.MaxTilesPerChapter)
+            throw new ChapterUnreadableException($"The chapter has more than {TileLayout.MaxTilesPerChapter} pages.");
         var sizes = new (int, int)[_pages.Count];
         for (var i = 0; i < _pages.Count; i++) sizes[i] = Probe(i);
+        TileLayout.Check(sizes);
         return sizes;
     }
 
@@ -99,11 +105,15 @@ public sealed class ChapterArchive : IDisposable
             stream.ReadExactly(buffer);
             return buffer;
         }
-        catch (InvalidDataException ex)
+        catch (Exception ex) when (IsArchiveFailure(ex))
         {
             throw new ChapterUnreadableException($"Page {index} could not be read.", ex);
         }
     }
+
+    /// <summary>A damaged or unsupported archive: truncated entries, bad CRCs, unknown compression methods.</summary>
+    private static bool IsArchiveFailure(Exception ex) =>
+        ex is InvalidDataException or EndOfStreamException or NotSupportedException;
 
     private (int Width, int Height) Probe(int index)
     {
@@ -115,22 +125,27 @@ public sealed class ChapterArchive : IDisposable
                 using var stream = entry.Open();
                 var prefix = new byte[ProbeBytes];
                 var read = stream.ReadAtLeast(prefix, ProbeBytes, throwOnEndOfStream: false);
-                if (HeaderSize(prefix.AsSpan(0, read)) is { } size) return size;
+                if (Header(index, prefix.AsSpan(0, read)) is { } size) return size;
             }
-            catch (InvalidDataException ex)
+            catch (Exception ex) when (IsArchiveFailure(ex))
             {
                 throw new ChapterUnreadableException($"Page {index} could not be read.", ex);
             }
         }
-        return HeaderSize(ReadPage(index)) ?? throw new ChapterUnreadableException($"Page {index} is not a supported image.");
+        return Header(index, ReadPage(index)) ?? throw new ChapterUnreadableException($"Page {index} is not a supported image.");
     }
 
-    /// <summary>The image's size from its header, without decoding pixels; null when unknown.</summary>
-    public static (int Width, int Height)? HeaderSize(ReadOnlySpan<byte> bytes)
+    /// <summary>
+    /// The image's size from its header, without decoding pixels; null when the header is not there. Throws when
+    /// the page is too large to decode within the cap, so a lying header never reaches the renderer.
+    /// </summary>
+    private static (int Width, int Height)? Header(int index, ReadOnlySpan<byte> bytes)
     {
         using var data = SKData.CreateCopy(bytes);
         using var codec = SKCodec.Create(data);
         if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0) return null;
+        if (TileRenderer.DecodeSize(codec) is null)
+            throw new ChapterUnreadableException($"Page {index} is too large to decode ({codec.Info.Width} × {codec.Info.Height}).");
         return (codec.Info.Width, codec.Info.Height);
     }
 
