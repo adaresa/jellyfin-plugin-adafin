@@ -62,7 +62,7 @@ public sealed class HomeFeedService
     private readonly ContinueWatchingSwitch _continueWatching;
     private readonly HomeHides _hides;
     private readonly TimeProvider _clock;
-    private readonly ConcurrentDictionary<Guid, (long At, Lazy<Sources> Value)> _shared = new();
+    private readonly ConcurrentDictionary<Guid, (long At, Lazy<Task<Sources>> Value)> _shared = new();
 
     public HomeFeedService(ILibraryManager library, ITVSeriesManager tv, IUserDataManager userData, IDtoService dto,
         ManhwaCatalog catalog, ManhwaSwitch manhwa, TileService tiles, PlaybackTracker tracker, ContinueWatchingSwitch continueWatching,
@@ -85,64 +85,69 @@ public sealed class HomeFeedService
 
     private sealed record Sources(VideoSources Video, IReadOnlyDictionary<Guid, BaseItem> Items, IReadOnlyList<LibrarySeriesDto> Manhwa, DateTime Now);
 
-    public JsonObject Continue(User user)
+    public async Task<JsonObject> ContinueAsync(User user)
     {
-        var sources = SourcesFor(user);
+        var sources = await SourcesFor(user).ConfigureAwait(false);
         var hides = _hides.List(user.Id);
         var entries = HomeMerge.Continue(sources.Video, sources.Manhwa,
             hides.Count == 0 ? null : entry => hides.Any(hide => hide.Covers(entry)));
         return Document(entries, sources, user);
     }
 
-    public JsonObject New(User user)
+    public async Task<JsonObject> NewAsync(User user)
     {
-        var sources = SourcesFor(user);
+        var sources = await SourcesFor(user).ConfigureAwait(false);
         return Document(HomeMerge.New(sources.Video, sources.Manhwa, sources.Now), sources, user);
     }
 
     /// <summary>Drops the shared lookups of one user, so the next request reads afresh.</summary>
     public void Forget(Guid user) => _shared.TryRemove(user, out _);
 
-    private Sources SourcesFor(User user)
+    private async Task<Sources> SourcesFor(User user)
     {
         var shared = _shared.AddOrUpdate(user.Id, _ => Fresh(user),
             (_, known) => _clock.GetElapsedTime(known.At) < SharedFor ? known : Fresh(user));
         try
         {
-            return shared.Value.Value;
+            return await shared.Value.Value.ConfigureAwait(false);
         }
         catch
         {
-            _shared.TryRemove(new KeyValuePair<Guid, (long, Lazy<Sources>)>(user.Id, shared));
+            _shared.TryRemove(new KeyValuePair<Guid, (long, Lazy<Task<Sources>>)>(user.Id, shared));
             throw;
         }
     }
 
-    private (long, Lazy<Sources>) Fresh(User user) =>
-        (_clock.GetTimestamp(), new Lazy<Sources>(() => Read(user), LazyThreadSafetyMode.ExecutionAndPublication));
+    private (long, Lazy<Task<Sources>>) Fresh(User user) =>
+        (_clock.GetTimestamp(), new Lazy<Task<Sources>>(() => ReadAsync(user), LazyThreadSafetyMode.ExecutionAndPublication));
 
-    private Sources Read(User user)
+    /// <summary>The lookups, each on its own: they run at once, as the app's requests did.</summary>
+    private async Task<Sources> ReadAsync(User user)
     {
         var now = _clock.GetUtcNow().UtcDateTime;
         var ancestors = VisibleLibraries(user);
 
-        var resume = _library.GetItemList(new InternalItemsQuery(user)
+        var resumeTask = Task.Run(() =>
         {
-            IncludeItemTypes = [BaseItemKind.Movie, BaseItemKind.Episode],
-            OrderBy = [(ItemSortBy.DatePlayed, SortOrder.Descending)],
-            IsResumable = true,
-            Recursive = true,
-            IsVirtualItem = false,
-            CollapseBoxSetItems = false,
-            AncestorIds = ancestors,
-            // The rule filters before the limit, as it does for Jellyfin's Resume route.
-            Limit = _continueWatching.Enabled ? null : VideoLimit,
-            DtoOptions = LeanOptions,
+            var found = _library.GetItemList(new InternalItemsQuery(user)
+            {
+                IncludeItemTypes = [BaseItemKind.Movie, BaseItemKind.Episode],
+                OrderBy = [(ItemSortBy.DatePlayed, SortOrder.Descending)],
+                IsResumable = true,
+                Recursive = true,
+                IsVirtualItem = false,
+                CollapseBoxSetItems = false,
+                AncestorIds = ancestors,
+                // The rule filters before the limit, as it does for Jellyfin's Resume route.
+                Limit = _continueWatching.Enabled ? null : VideoLimit,
+                DtoOptions = LeanOptions,
+            });
+            return _continueWatching.Enabled
+                ? found.Where(item => !_tracker.ShouldHide(user.Id, item.Id)).Take(VideoLimit).ToList()
+                : found;
         });
-        if (_continueWatching.Enabled)
-            resume = resume.Where(item => !_tracker.ShouldHide(user.Id, item.Id)).Take(VideoLimit).ToList();
 
-        var nextUp = _tv.GetNextUp(new NextUpQuery
+        var nextUpTask = Task.Run(() => _tv.GetNextUp(new NextUpQuery
         {
             User = user,
             Limit = VideoLimit,
@@ -150,9 +155,9 @@ public sealed class HomeFeedService
             EnableResumable = false,
             EnableRewatching = false,
             EnableTotalRecordCount = false,
-        }, LeanOptions).Items;
+        }, LeanOptions).Items);
 
-        var recentlyPlayed = _library.GetItemList(new InternalItemsQuery(user)
+        var recentlyPlayedTask = Task.Run(() => _library.GetItemList(new InternalItemsQuery(user)
         {
             IncludeItemTypes = [BaseItemKind.Episode],
             OrderBy = [(ItemSortBy.DatePlayed, SortOrder.Descending)],
@@ -160,10 +165,10 @@ public sealed class HomeFeedService
             Recursive = true,
             Limit = RecentlyPlayedLimit,
             DtoOptions = LeanOptions,
-        });
+        }));
 
         // New for you's candidates: unwatched episodes young enough to count as new.
-        var latest = _library.GetItemList(new InternalItemsQuery(user)
+        var latestTask = Task.Run(() => _library.GetItemList(new InternalItemsQuery(user)
         {
             IncludeItemTypes = [BaseItemKind.Episode],
             OrderBy = [(ItemSortBy.DateCreated, SortOrder.Descending)],
@@ -174,14 +179,24 @@ public sealed class HomeFeedService
             AncestorIds = ancestors,
             Limit = LatestLimit,
             DtoOptions = LeanOptions,
-        });
+        }));
 
-        var favorites = _library.GetItemIds(new InternalItemsQuery(user)
+        var favoritesTask = Task.Run(() => _library.GetItemIds(new InternalItemsQuery(user)
         {
             IncludeItemTypes = [BaseItemKind.Series],
             IsFavorite = true,
             Recursive = true,
-        }).ToHashSet();
+        }).ToHashSet());
+
+        var manhwaTask = Task.Run(() => _manhwa.Enabled
+            ? _catalog.Library(user).Where(series => series.Chapters.Count > 0)
+                .Select(series => ManhwaDocuments.LibraryEntry(series, Facts)).ToArray()
+            : []);
+
+        await Task.WhenAll(resumeTask, nextUpTask, recentlyPlayedTask, latestTask, favoritesTask, manhwaTask).ConfigureAwait(false);
+        var (resume, nextUp, recentlyPlayed, latest) = (resumeTask.Result, nextUpTask.Result, recentlyPlayedTask.Result, latestTask.Result);
+        var favorites = favoritesTask.Result;
+        var manhwa = manhwaTask.Result;
 
         var items = new Dictionary<Guid, BaseItem>();
         foreach (var item in resume.Concat(nextUp).Concat(recentlyPlayed).Concat(latest)) items.TryAdd(item.Id, item);
@@ -192,10 +207,6 @@ public sealed class HomeFeedService
             played.TryGetValue(item.Id, out var data) && data.LastPlayedDate is { } at ? Utc(at) : null,
             Utc(item.DateCreated));
 
-        var manhwa = _manhwa.Enabled
-            ? _catalog.Library(user).Where(series => series.Chapters.Count > 0)
-                .Select(series => ManhwaDocuments.LibraryEntry(series, Facts)).ToArray()
-            : [];
         return new Sources(
             new VideoSources(resume.Select(Video).ToArray(), nextUp.Select(Video).ToArray(),
                 recentlyPlayed.Select(Video).ToArray(), latest.Select(Video).ToArray(), favorites),

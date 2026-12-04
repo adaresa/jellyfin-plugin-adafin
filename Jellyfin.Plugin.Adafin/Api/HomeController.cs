@@ -24,22 +24,22 @@ public sealed class HomeController(IUserManager userManager, HomeFeedService fee
     [Produces(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public IActionResult GetContinue()
+    public async Task<IActionResult> GetContinue()
     {
         if (!enabled.Enabled) return NotFound();
         if (Caller() is not { } user) return Unauthorized();
-        return Json(feed.Continue(user).ToJsonString());
+        return Json((await feed.ContinueAsync(user).ConfigureAwait(false)).ToJsonString());
     }
 
     [HttpGet("new")]
     [Produces(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public IActionResult GetNew()
+    public async Task<IActionResult> GetNew()
     {
         if (!enabled.Enabled) return NotFound();
         if (Caller() is not { } user) return Unauthorized();
-        return Json(feed.New(user).ToJsonString());
+        return Json((await feed.NewAsync(user).ConfigureAwait(false)).ToJsonString());
     }
 
     /// <summary>Takes a title out of Continue until there is new activity on it: <c>{ titleKey, key, activityAt? }</c>.</summary>

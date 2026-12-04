@@ -165,7 +165,7 @@ public sealed class HomeHttpTests : IAsyncLifetime
 
     private List<BaseItem> Query(InternalItemsQuery query)
     {
-        _queries.Add(query);
+        lock (_queries) _queries.Add(query); // the lookups run at once
         if (!Sees(query.User)) return [];
         if (query.IncludeItemTypes.SequenceEqual([BaseItemKind.Book])) return [_chapter];
         if (query.IsResumable == true)
