@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Security.Claims;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.Adafin.ContinueWatching;
 using MediaBrowser.Common.Configuration;
@@ -67,6 +68,54 @@ public sealed class ContinueWatchingTests : IDisposable
 
     private ContinueWatchingSwitch Switch => new(() => _enabled);
 
+    private readonly List<Episode> _library = [];
+    private readonly HashSet<(Guid User, Guid Episode)> _played = [];
+
+    /// <summary>The rule over the tracker, with a library of <see cref="_library"/> and per-user played state.</summary>
+    private ContinueRule Rule()
+    {
+        var library = Proxy<ILibraryManager>.Make((method, arguments) =>
+        {
+            if (method.Name != "GetItemList") throw new InvalidOperationException("Unexpected library call: " + method.Name);
+            var query = (InternalItemsQuery)arguments![0]!;
+            Assert.Equal([BaseItemKind.Episode], query.IncludeItemTypes);
+            return _library
+                .Where(episode => query.AncestorIds.Contains(episode.SeriesId))
+                .Where(episode => query.IsPlayed != true || _played.Contains((query.User!.Id, episode.Id)))
+                .Where(episode => query.ItemIds.Length == 0 || query.ItemIds.Contains(episode.Id))
+                .Cast<BaseItem>().ToList();
+        });
+        var users = Proxy<IUserManager>.Make((method, arguments) => method.Name == "GetUserById"
+            ? new[] { _user, _otherUser }.FirstOrDefault(user => user.Id == (Guid)arguments![0]!)
+            : throw new InvalidOperationException(method.Name));
+        return new ContinueRule(_tracker, library, users, NullLogger<ContinueRule>.Instance);
+    }
+
+    /// <summary>An episode of <paramref name="show"/> in the library, not started.</summary>
+    private Episode EpisodeOf(Guid show)
+    {
+        var episode = new Episode { Id = Guid.NewGuid(), SeriesId = show };
+        _data[episode.Id] = new() { Key = episode.Id.ToString("N") };
+        _library.Add(episode);
+        return episode;
+    }
+
+    /// <summary><paramref name="item"/> played for <paramref name="seconds"/> by <paramref name="user"/>, then stopped.</summary>
+    private void Try(BaseItem item, double seconds, User? user = null)
+    {
+        var who = user ?? _user;
+        var stream = Guid.NewGuid().ToString("N");
+        Run(_tracker.OnEvent(new PlaybackStartEventArgs { Item = item, Users = [who], Session = _session, PlaySessionId = stream, PlaybackPositionTicks = 0 }));
+        for (var at = 10.0; at <= seconds; at += 10)
+        {
+            _clock.Seconds += 10;
+            Run(_tracker.OnEvent(new PlaybackProgressEventArgs { Item = item, Users = [who], Session = _session, PlaySessionId = stream, PlaybackPositionTicks = Ticks(at) }));
+        }
+        _data[item.Id].PlaybackPositionTicks = Ticks(seconds);
+    }
+
+    private static (Guid, Guid?) Row(BaseItem item) => (item.Id, (item as Episode)?.SeriesId);
+
     private PlaybackTracker NewTracker() => new(_paths, _userData, _clock, NullLogger<PlaybackTracker>.Instance, Switch);
 
     private PlaybackStartEventArgs Start(BaseItem item, string stream = "first") => new()
@@ -132,7 +181,7 @@ public sealed class ContinueWatchingTests : IDisposable
     {
         StartBoth();
         var visible = Guid.NewGuid();
-        var (args, result) = RunFilter(new ResumeFilter(_tracker, Switch), [_episode.Id, _existingEpisode.Id, visible]);
+        var (args, result) = RunFilter(new ResumeFilter(Rule(), Switch), [_episode.Id, _existingEpisode.Id, visible]);
         Assert.Equal(0, (int)args["startIndex"]!);
         Assert.Null(args["limit"]);
         Assert.Equal(2, result.TotalRecordCount);
@@ -151,7 +200,7 @@ public sealed class ContinueWatchingTests : IDisposable
 
         Run(_tracker.OnEvent(Start(_episode)));
         _enabled = false;
-        var (args, result) = RunFilter(new ResumeFilter(_tracker, Switch), [Guid.NewGuid(), _episode.Id, Guid.NewGuid()]);
+        var (args, result) = RunFilter(new ResumeFilter(Rule(), Switch), [Guid.NewGuid(), _episode.Id, Guid.NewGuid()]);
         Assert.Equal(1, (int)args["startIndex"]!);
         Assert.Equal(3, result.TotalRecordCount);
         Assert.Equal(_episode.Id, Assert.Single(result.Items).Id);
@@ -164,7 +213,7 @@ public sealed class ContinueWatchingTests : IDisposable
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddSingleton(_tracker);
+        builder.Services.AddSingleton(Rule());
         builder.Services.AddSingleton(Switch);
         builder.Services.AddSingleton<ResumeFilter>();
         builder.Services.AddSingleton(new ResumeFixture([_episode.Id, _existingEpisode.Id, Guid.NewGuid()]));
@@ -328,6 +377,93 @@ public sealed class ContinueWatchingTests : IDisposable
         Run(_tracker.OnEvent(new PlaybackStopEventArgs { Item = _existingEpisode, Users = [_user], Session = _session,
             PlaySessionId = "paused-tab", PlaybackPositionTicks = Ticks(900) }));
         Assert.False(_tracker.ShouldHide(_user.Id, movie.Id));
+    }
+
+    [Fact]
+    public void TheNextEpisodeOfAShowBeingWatchedJoinsAtOnce()
+    {
+        var show = Guid.NewGuid();
+        var finished = EpisodeOf(show);
+        var next = EpisodeOf(show);
+        Try(finished, 300);
+        _played.Add((_user.Id, finished.Id));
+        Try(next, 30);
+        Assert.True(_tracker.ShouldHide(_user.Id, next.Id), "still pending by the three-minute guard");
+        Assert.Empty(Rule().Hidden(_user.Id, [Row(next)]));
+    }
+
+    [Fact]
+    public void AnEpisodeThatQualifiedWithoutBeingFinishedAlsoCounts()
+    {
+        var show = Guid.NewGuid();
+        var earlier = EpisodeOf(show);
+        var later = EpisodeOf(show);
+        Try(earlier, 200);
+        Try(later, 30);
+        Assert.Empty(Rule().Hidden(_user.Id, [Row(later)]));
+        Assert.Empty(Rule().Hidden(_user.Id, [Row(earlier), Row(later)]));
+    }
+
+    [Fact]
+    public void ANewShowAndAMovieStillNeedThreeMinutes()
+    {
+        var first = EpisodeOf(Guid.NewGuid());
+        var movie = new Movie { Id = Guid.NewGuid() };
+        _data[movie.Id] = new() { Key = movie.Id.ToString("N") };
+        Try(first, 30);
+        Try(movie, 30);
+        Assert.Equal(new HashSet<Guid> { first.Id, movie.Id }, Rule().Hidden(_user.Id, [Row(first), Row(movie)]));
+    }
+
+    [Fact]
+    public void AnotherUsersHistoryDoesNotCount()
+    {
+        var show = Guid.NewGuid();
+        var theirs = EpisodeOf(show);
+        var qualified = EpisodeOf(show);
+        var mine = EpisodeOf(show);
+        _played.Add((_otherUser.Id, theirs.Id));
+        Try(qualified, 200, _otherUser);
+        Try(mine, 30);
+        Assert.Equal(new HashSet<Guid> { mine.Id }, Rule().Hidden(_user.Id, [Row(mine)]));
+    }
+
+    [Fact]
+    public void ReplayingTheOnlyEpisodePlayedIsStillACheckedTry()
+    {
+        var only = EpisodeOf(Guid.NewGuid());
+        _played.Add((_user.Id, only.Id));
+        Try(only, 30);
+        Assert.Equal(new HashSet<Guid> { only.Id }, Rule().Hidden(_user.Id, [Row(only)]));
+    }
+
+    [Fact]
+    public void TheResumeRouteLetsTheNextEpisodeIn()
+    {
+        var show = Guid.NewGuid();
+        var finished = EpisodeOf(show);
+        var next = EpisodeOf(show);
+        Try(finished, 300);
+        _played.Add((_user.Id, finished.Id));
+        Try(next, 30);
+        var http = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", _user.Id.ToString())], "test")),
+        };
+        var action = new ActionContext(http, new RouteData(), new ControllerActionDescriptor
+            { ControllerName = "Items", ActionName = "GetResumeItems" }, new ModelStateDictionary());
+        var executing = new ActionExecutingContext(action, [], new Dictionary<string, object?> { ["userId"] = _user.Id }, new object());
+        ActionExecutedContext? executed = null;
+        Run(new ResumeFilter(Rule(), Switch).OnActionExecutionAsync(executing, () =>
+        {
+            executed = new ActionExecutedContext(action, [], new object())
+            {
+                Result = new ObjectResult(new QueryResult<BaseItemDto>(0, 1,
+                    [new BaseItemDto { Id = next.Id, Type = BaseItemKind.Episode, SeriesId = show }])),
+            };
+            return Task.FromResult(executed);
+        }));
+        Assert.Equal(next.Id, Assert.Single(((QueryResult<BaseItemDto>)((ObjectResult)executed!.Result!).Value!).Items).Id);
     }
 
     /// <summary>Runs the filter around a simulated Resume action for the user, asking for row 1 with a limit of 1.</summary>

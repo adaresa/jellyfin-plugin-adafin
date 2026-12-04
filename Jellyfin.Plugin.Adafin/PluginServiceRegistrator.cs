@@ -28,6 +28,7 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<IEventConsumer<PlaybackProgressEventArgs>>(provider => provider.GetRequiredService<PlaybackTracker>());
         services.AddSingleton<IEventConsumer<PlaybackStopEventArgs>>(provider => provider.GetRequiredService<PlaybackTracker>());
         services.AddSingleton<IEventConsumer<SessionEndedEventArgs>>(provider => provider.GetRequiredService<PlaybackTracker>());
+        services.AddSingleton<ContinueRule>();
         services.AddSingleton<ResumeFilter>();
         services.Configure<MvcOptions>(options => options.Filters.AddService<ResumeFilter>(ResumeFilter.FilterOrder));
 

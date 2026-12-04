@@ -1,3 +1,4 @@
+using Jellyfin.Data.Enums;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Mvc;
@@ -7,7 +8,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 namespace Jellyfin.Plugin.Adafin.ContinueWatching;
 
 /// <summary>Filter server results; never alter saved progress or Next Up.</summary>
-public sealed class ResumeFilter(PlaybackTracker tracker, ContinueWatchingSwitch enabled) : IAsyncActionFilter, IOrderedFilter
+public sealed class ResumeFilter(ContinueRule rule, ContinueWatchingSwitch enabled) : IAsyncActionFilter, IOrderedFilter
 {
     // Run outside Enhanced's filters so manual removals stay removed, and both
     // filters operate on the full row before this plugin applies pagination. Just inside
@@ -39,7 +40,9 @@ public sealed class ResumeFilter(PlaybackTracker tracker, ContinueWatchingSwitch
         var executed = await next(); // Jellyfin still enforces authentication and library access.
         if (executed.Exception is not null || executed.Result is not ObjectResult result
             || result.Value is not QueryResult<BaseItemDto> query) return;
-        var items = query.Items.Where(item => !tracker.ShouldHide(user, item.Id)).ToArray();
+        var hidden = rule.Hidden(user, query.Items
+            .Select(item => (item.Id, item.Type == BaseItemKind.Episode ? item.SeriesId : null)).ToArray());
+        var items = query.Items.Where(item => !hidden.Contains(item.Id)).ToArray();
         var page = items.Skip(Math.Max(0, start));
         if (limit.HasValue) page = page.Take(Math.Max(0, limit.Value));
         result.Value = new QueryResult<BaseItemDto>(start, items.Length, page.ToArray());

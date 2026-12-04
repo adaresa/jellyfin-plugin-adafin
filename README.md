@@ -29,10 +29,13 @@ restart. The zip's `meta.json` tells Jellyfin what the plugin is, so no reposito
 
 ## Continue Watching
 
-Turned on, a new movie or episode joins Continue Watching only after one playback has had three minutes of
-observed play. Short tries and seeks to the middle don't count, and separate tries don't add up.
+Turned on, a movie or the first episode of a show you aren't watching yet joins Continue Watching only after one
+playback has had three minutes of observed play. Short tries and seeks to the middle don't count, and separate
+tries don't add up. An episode of a show you are already watching joins at once, at any progress: finish one
+episode, stop the next after thirty seconds, and the show stays in Continue Watching. "Already watching" means
+another episode of that show is played, or joined Continue Watching, for you; another user's history doesn't count.
 
-- It filters Jellyfin's Resume API results, so every client that uses them sees the same rule.
+- It filters Jellyfin's Resume API results and the app's Home Continue, so every client sees the same rule.
 - Time counts from the clients' own progress reports: pauses, stalls, Jellyfin's extrapolated reports, big seeks
   and backward seeks add nothing, and fast playback still needs three real minutes.
 - Unfinished items that already have a saved position are admitted at their next playback. Once admitted, an item
