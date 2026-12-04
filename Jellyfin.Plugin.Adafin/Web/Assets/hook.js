@@ -462,10 +462,15 @@
 
     // --- The header button -----------------------------------------------------------------------------------
 
-    // Whether the signed-in user can see a hook library: asked once per user, through their Books views.
+    // Whether the signed-in user can see a hook library: asked once per user, through their Books views. A failed
+    // check (Jellyfin restarting, say) is asked again a few times, 5 s apart and doubling: about 2.5 minutes.
     const HEADER_ID = 'adafinWebHeaderButton';
+    const HEADER_CHECKS = 6;
+    const HEADER_RETRY_MS = 5000;
     let headerUser = null;
-    let headerShown = false;
+    let headerState = 'none'; // none | due | checking | failed | shown | hidden
+    let headerChecks = 0;
+    let headerRetryAt = 0;
 
     async function seesHookLibrary() {
         const api = apiClient();
@@ -502,18 +507,32 @@
         const user = signedIn() ? apiClient().getCurrentUserId() : null;
         if (user !== headerUser) {
             headerUser = user;
-            headerShown = false;
-            if (user) {
-                seesHookLibrary().then((sees) => {
-                    if (headerUser === user) headerShown = sees;
-                    headerButton();
-                }, (error) => warn('could not check for manhwa libraries:', error));
-            }
+            headerState = user ? 'due' : 'none';
+            headerChecks = 0;
         }
+        if (headerState === 'due' || (headerState === 'failed' && Date.now() >= headerRetryAt)) {
+            headerState = 'checking';
+            headerChecks++;
+            seesHookLibrary().then((sees) => {
+                if (headerUser !== user) return;
+                headerState = sees ? 'shown' : 'hidden';
+                headerButton();
+            }, (error) => {
+                if (headerUser !== user) return;
+                warn('could not check for manhwa libraries:', error);
+                if (headerChecks >= HEADER_CHECKS) {
+                    headerState = 'hidden';
+                    return;
+                }
+                headerState = 'failed';
+                headerRetryAt = Date.now() + HEADER_RETRY_MS * 2 ** (headerChecks - 1);
+            });
+        }
+        const shown = headerState === 'shown';
         const existing = document.getElementById(HEADER_ID);
-        const slot = headerShown ? headerSlot() : null;
+        const slot = shown ? headerSlot() : null;
         if (!slot) {
-            if (existing && !headerShown) existing.remove();
+            if (existing && !shown) existing.remove();
             return;
         }
         const kind = slot.look ? 'app' : 'classic';
