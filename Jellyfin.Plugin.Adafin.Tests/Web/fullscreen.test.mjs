@@ -1,7 +1,7 @@
 // The manhwa page's full screen: which kind it uses where, and how Back, the button and leaving end it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Fullscreen, appFullscreen, browserFullscreen } from '../../Jellyfin.Plugin.Adafin/Web/Assets/manhwa/fullscreen.js';
+import { Fullscreen, ROTATION_HINT, appFullscreen, browserFullscreen, jellyfinApp } from '../../Jellyfin.Plugin.Adafin/Web/Assets/manhwa/fullscreen.js';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -267,4 +267,59 @@ test("in the apps the app's full screen is used even where the Fullscreen API ex
     const browser = { active: () => false, enter() {}, exit() {}, watch() {} };
     const fullscreen = new Fullscreen({ app: () => {}, browser, history: browserHistory('#/').history });
     assert.equal(fullscreen.mode, 'app');
+});
+
+/** The Android app (jellyfin-android 2.7): its NativeShell over the NativeInterface bridge. */
+function androidApp() {
+    const calls = [];
+    const win = {
+        NativeInterface: { enableFullscreen: () => calls.push('enable'), disableFullscreen: () => calls.push('disable') },
+        location: { href: 'https://jellyfin.example/web/', origin: 'https://jellyfin.example' },
+    };
+    win.NativeShell = { enableFullscreen: () => win.NativeInterface.enableFullscreen(), disableFullscreen: () => win.NativeInterface.disableFullscreen() };
+    win.parent = win;
+    return { win, calls };
+}
+
+test("which app the page runs in, directly or in the hook's panel", () => {
+    assert.equal(jellyfinApp(iphoneApp().win), 'iphone');
+    assert.equal(jellyfinApp(androidApp().win), 'android');
+    assert.equal(jellyfinApp(panelFrame(androidApp().win).frame), 'android');
+    assert.equal(jellyfinApp(panelFrame(iphoneApp().win).frame), 'iphone');
+    const tab = { location: {} };
+    tab.parent = tab;
+    assert.equal(jellyfinApp(tab), null);
+    assert.equal(jellyfinApp({ parent: { get location() { throw new Error('cross-origin'); } }, location: {} }), null);
+});
+
+test('no full screen button in the Android app, which would only turn the strip sideways', () => {
+    const { win, calls } = androidApp();
+    const browser = { active: () => false, enter() {}, exit() {}, watch() {} };
+    const fullscreen = new Fullscreen({ app: appFullscreen(win), browser, platform: 'android', history: browserHistory('#/').history });
+    assert.equal(fullscreen.available, false);
+    fullscreen.enter();
+    assert.deepEqual(calls, []);
+});
+
+test('the first full screen in the iPhone app says how to keep portrait, once', () => {
+    const stored = new Map();
+    const storage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) };
+    const hints = [];
+    const open = () => {
+        const { app } = appCalls();
+        return new Fullscreen({ app, platform: 'iphone', storage, hint: (text) => hints.push(text), history: browserHistory('#/').history });
+    };
+    const first = open();
+    first.enter();
+    first.exit();
+    first.enter();
+    open().enter(); // another page load
+    assert.deepEqual(hints, [ROTATION_HINT]);
+    assert.match(ROTATION_HINT, /Rotation Lock/);
+
+    // Not in browsers, nor where full screen keeps its orientation.
+    const elsewhere = [];
+    const browser = { active: () => false, enter() {}, exit() {}, watch() {} };
+    new Fullscreen({ browser, storage: null, hint: (text) => elsewhere.push(text), history: browserHistory('#/').history }).enter();
+    assert.deepEqual(elsewhere, []);
 });

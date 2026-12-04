@@ -249,7 +249,10 @@ reader. Switched on with manhwa.
   bar, the Android app the system bars, and both may turn the screen sideways (Android always; iPhone while the
   app's Rotation Lock setting is on). It stays on across views and adds a history entry, so Back ends it in place
   before going anywhere; it ends when the page or panel closes. Elsewhere it is the browser's Fullscreen API, which
-  the browser ends on Escape or Back. Where neither exists (Safari on iPhone) there is no button.
+  the browser ends on Escape or Back. Where neither exists (Safari on iPhone) there is no button. The Android app
+  has no button: its full screen always turns the screen sideways, and nothing in the page can keep it upright. In
+  the iPhone app the first full screen shows a one-time hint to turn off Rotation Lock in the app's settings for
+  portrait reading (the app offers the page no way to keep portrait).
 
 ### The hook
 

@@ -1,27 +1,47 @@
 /*
  * Full screen, the best way the place the page runs in offers:
  *
- * - In Jellyfin's apps, the app's own full screen (NativeShell.enableFullscreen, which Jellyfin web uses for video):
- *   the iPhone app hides its tab bar and status bar, the Android app the system bars. Both apps may turn the screen
- *   sideways for it (Android always; iPhone while its Rotation Lock setting is on). In the hook's panel the call goes
- *   through the hook, which also ends it when the panel closes, so an app is never left without its bars. The app
- *   says nothing back, so the page keeps the state, and an entry in history: Back ends full screen first.
+ * - In Jellyfin's iPhone app, the app's own full screen (NativeShell.enableFullscreen, which Jellyfin web uses for
+ *   video): it hides the tab bar and status bar. While the app's Rotation Lock setting is on (its default) it also
+ *   turns the screen sideways, and no message of the app can keep portrait: the first full screen says how to keep
+ *   it (once per browser). In the hook's panel the call goes through the hook, which also ends it when the panel
+ *   closes, so the app is never left without its bars. The app says nothing back, so the page keeps the state, and
+ *   an entry in history: Back ends full screen first.
+ * - In Jellyfin's Android app, none: its full screen always forces landscape (a native setting the page can't
+ *   override), only to hide the system bars, which a vertical strip is worse off for.
  * - Elsewhere, the Fullscreen API (with WebKit's prefixed one); the browser ends it on Escape or Back.
  * - Neither (Safari on iPhone, which allows only video full screen): no button.
  */
 
+/** The window Jellyfin's app runs: <win>, or its parent for the hook's panel (same origin); null if foreign. */
+function appHost(win) {
+    if (win.parent === win) return win;
+    try {
+        void win.parent.location.href; // same origin, or this throws
+        return win.parent;
+    } catch (error) {
+        return null;
+    }
+}
+
+/** Which of Jellyfin's apps the page runs in: 'android' (NativeInterface), 'iphone' (its React Native bridge), or null. */
+export function jellyfinApp(win = window) {
+    const host = appHost(win);
+    if (!host) return null;
+    try {
+        if (host.NativeInterface) return 'android';
+        if (host.ReactNativeWebView || host.ExpoAppInfo) return 'iphone';
+    } catch (error) {
+        // A host that can't be read: no app.
+    }
+    return null;
+}
+
 /** The app's full screen, or null: a function that turns it on or off. */
 export function appFullscreen(win = window) {
     const embedded = win.parent !== win;
-    let host = win;
-    if (embedded) {
-        try {
-            host = win.parent;
-            void host.location.href; // same origin, or this throws
-        } catch (error) {
-            return null;
-        }
-    }
+    const host = appHost(win);
+    if (!host) return null;
     let shell;
     let bridge;
     try {
@@ -63,14 +83,27 @@ export function browserFullscreen(doc = document) {
     };
 }
 
+/** Said once, at the first full screen in the iPhone app. */
+export const ROTATION_HINT = "For portrait reading, turn off Rotation Lock in the Jellyfin app's settings.";
+const ROTATION_HINT_KEY = 'adafin-web-rotation-hint';
+
 export class Fullscreen {
     /**
-     * <app>: from appFullscreen; <browser>: from browserFullscreen; <history> and <location> are the page's. The app's
-     * full screen wins where there is one: in the apps the Fullscreen API, if present at all, does not hide the app.
+     * <app>: from appFullscreen; <browser>: from browserFullscreen; <platform>: from jellyfinApp; <history> and
+     * <location> are the page's; <storage> remembers the hint was given; <hint>(text) shows it. The app's full screen
+     * wins where there is one: in the apps the Fullscreen API, if present at all, does not hide the app. The Android
+     * app gets none (see above).
      */
-    constructor({ app = null, browser = null, history = globalThis.history, location = globalThis.location } = {}) {
+    constructor({
+        app = null, browser = null, platform = null, history = globalThis.history, location = globalThis.location,
+        storage = null, hint = null,
+    } = {}) {
+        if (platform === 'android') app = browser = null;
         this.app = app;
         this.browser = app ? null : browser;
+        this.platform = platform;
+        this.storage = storage;
+        this.hint = hint;
         this.history = history;
         this.location = location;
         this.mode = app ? 'app' : browser ? 'browser' : null;
@@ -116,7 +149,20 @@ export class Fullscreen {
         this.depth = (state.depth || 0) + 1;
         this.history.pushState(Object.assign({}, state, { depth: this.depth, fullscreen: true }), '');
         this.changed();
+        if (this.platform === 'iphone') this.hintOnce();
         return Promise.resolve();
+    }
+
+    /** The Rotation Lock hint, the first time only; where nothing can be remembered, every time is better than never. */
+    hintOnce() {
+        if (!this.hint) return;
+        try {
+            if (this.storage && this.storage.getItem(ROTATION_HINT_KEY)) return;
+            if (this.storage) this.storage.setItem(ROTATION_HINT_KEY, '1');
+        } catch (error) {
+            // Private mode.
+        }
+        this.hint(ROTATION_HINT);
     }
 
     /** Ends full screen; the page stays where it is. */
