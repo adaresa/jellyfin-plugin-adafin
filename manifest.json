@@ -1,0 +1,11 @@
+[
+  {
+    "guid": "07f9d51f-020f-4b90-84b3-8e575fec0bea",
+    "name": "Adafin",
+    "description": "Server features for the Adafin app: a capability document and an opt-in Continue Watching rule.",
+    "overview": "Server features for the Adafin app.",
+    "owner": "adaresa",
+    "category": "General",
+    "versions": []
+  }
+]

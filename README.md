@@ -1,0 +1,59 @@
+# Adafin plugin for Jellyfin
+
+Server features for the Adafin app. On a Jellyfin server without it, the app still plays video with the stock
+API; the plugin adds what the app can only get from the server.
+
+Jellyfin 12 or newer. Licence: [MPL-2.0](LICENSE).
+
+## Features
+
+Each has its own switch under **Dashboard > Plugins > Adafin**.
+
+- **Capabilities** (on by default): `GET /adafin/v1/capabilities` tells the app what this server offers, including
+  an optional Seerr URL and features served by other services. Contract: [docs/api.md](docs/api.md).
+- **Continue Watching** (off by default): see below.
+
+## Install
+
+1. **Dashboard > Plugins > Repositories**, add
+   `https://raw.githubusercontent.com/adaresa/jellyfin-plugin-adafin/main/manifest.json`.
+2. **Catalog**, install **Adafin**, then restart Jellyfin.
+
+**By hand:** unzip a release's `adafin-<version>.zip` into a folder under Jellyfin's `plugins` directory and
+restart. The zip's `meta.json` tells Jellyfin what the plugin is, so no repository is needed.
+
+## Continue Watching
+
+Turned on, a new movie or episode joins Continue Watching only after one playback has had three minutes of
+observed play. Short tries and seeks to the middle don't count, and separate tries don't add up.
+
+- It filters Jellyfin's Resume API results, so every client that uses them sees the same rule.
+- Time counts from the clients' own progress reports: pauses, stalls, Jellyfin's extrapolated reports, big seeks
+  and backward seeks add nothing, and fast playback still needs three real minutes.
+- Unfinished items that already have a saved position are admitted at their next playback. Once admitted, an item
+  stays admitted; a rewatch after finishing, or a manual reset, has to qualify again.
+- Each user, device and browser tab has its own attempt. A restart loses only the attempt in progress.
+- Saved positions, watched state and Next Up are never changed. If its state can't be read or written, the rule
+  stands aside and logs a warning: nothing is hidden.
+- State is one small file of per-user, per-item flags in Jellyfin's data folder: `data/adafin/continue-watching.json`.
+
+Set **Dashboard > Playback > Resume > Minimum resume percentage** to 0, so Jellyfin keeps short sessions'
+positions and the plugin alone decides when an item shows. Turning the rule off shows every entry again at once.
+
+## Develop
+
+Needs the .NET 10 SDK.
+
+```sh
+dotnet test -c Release
+python3 scripts/release.py package 0.0.0.1   # dist/adafin-0.0.0.1.zip
+```
+
+`Jellyfin.Controller` is pinned to the oldest supported server (`Directory.Build.props`) and not shipped:
+Jellyfin supplies it at runtime.
+
+## Release
+
+Run the **Release** workflow from `main` with a four-part version such as `1.0.0.0`. It tests, builds the zip,
+tags and publishes a GitHub release, checks the served file against the build, then commits the new entry
+(URL, MD5, `targetAbi`) to `manifest.json` on `main`. Servers pick it up at their next catalog check.

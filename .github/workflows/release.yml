@@ -1,0 +1,84 @@
+name: Release
+
+# Run by hand from main. Builds and tests the plugin, publishes a GitHub release with the zip,
+# then commits the new entry to manifest.json on main, which servers read from raw GitHub.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, four numbers such as 1.0.0.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# Releases push to main, so they run one at a time.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      # A rerun after a partial failure carries on: a tag on this same commit is this release's own.
+      - name: Check the version
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Version must be four numbers, such as 1.0.0.0"; exit 1; }
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::Release from main only"; exit 1; }
+          tagged=$(git rev-parse -q --verify "refs/tags/$VERSION^{commit}" || true)
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::$VERSION is already tagged on another commit ($tagged)"; exit 1
+          fi
+
+      - name: Test
+        run: |
+          dotnet restore --locked-mode
+          dotnet test -c Release --no-restore
+
+      - name: Package
+        run: python3 scripts/release.py package "$VERSION"
+
+      - name: Tag and release
+        run: |
+          zip="adafin-$VERSION.zip"
+          if ! git rev-parse -q --verify "refs/tags/$VERSION" >/dev/null; then
+            git tag "$VERSION"
+            git push origin "refs/tags/$VERSION"
+          fi
+          if ! gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release create "$VERSION" "dist/$zip" --title "$VERSION" --generate-notes --verify-tag
+          elif ! gh release view "$VERSION" --json assets --jq '.assets[].name' | grep -qxF "$zip"; then
+            gh release upload "$VERSION" "dist/$zip"
+          fi
+
+      # The checksum is taken from the file the release serves, so the manifest always matches what users
+      # download, including a zip an earlier attempt uploaded.
+      - name: Add the release to the manifest
+        run: |
+          zip="adafin-$VERSION.zip"
+          mkdir -p "$RUNNER_TEMP/served"
+          gh release download "$VERSION" --pattern "$zip" --dir "$RUNNER_TEMP/served" --clobber
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --quiet origin main
+          git checkout --quiet -B release-manifest origin/main
+          python3 scripts/release.py manifest "$VERSION" "$RUNNER_TEMP/served/$zip" "https://github.com/${GITHUB_REPOSITORY}/releases/download/$VERSION/$zip"
+          if git diff --quiet manifest.json; then
+            echo "manifest.json already lists $VERSION"; exit 0
+          fi
+          git commit -m "Release $VERSION manifest" manifest.json
+          # main may move while this runs: rebase once and retry.
+          git push origin HEAD:main || { git pull --rebase --quiet origin main && git push origin HEAD:main; }

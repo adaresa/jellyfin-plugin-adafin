@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Jellyfin.Plugin.Adafin/Jellyfin.Plugin.Adafin.csproj" />
+  <Project Path="Jellyfin.Plugin.Adafin.Tests/Jellyfin.Plugin.Adafin.Tests.csproj" />
+</Solution>

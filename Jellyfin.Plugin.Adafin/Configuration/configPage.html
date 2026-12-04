@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Adafin</title>
+</head>
+<body>
+  <div id="AdafinConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox,emby-textarea">
+    <div data-role="content">
+      <div class="content-primary">
+        <form id="AdafinConfigForm">
+          <div class="verticalSection">
+            <h2 class="sectionTitle">Capabilities</h2>
+            <p>The app reads <code>/adafin/v1/capabilities</code> to learn what this server offers. Anyone can read it, so nothing below may hold a key, token or password.</p>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="CapabilitiesEnabled" type="checkbox" is="emby-checkbox" />
+                <span>Advertise capabilities</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">Off, the app treats this server as plain Jellyfin.</div>
+            </div>
+            <div class="inputContainer">
+              <label class="inputLabel inputLabelUnfocused" for="SeerrUrl">Seerr URL</label>
+              <input id="SeerrUrl" type="url" is="emby-input" placeholder="https://seerr.example.com" />
+              <div class="fieldDescription">Offered to the app when a user has not set their own. Leave empty for none.</div>
+            </div>
+            <div class="inputContainer">
+              <label class="textareaLabel" for="ExternalFeatures">External features (JSON)</label>
+              <textarea id="ExternalFeatures" is="emby-textarea" rows="8" style="font-family: monospace;" placeholder='{ "featureName": { "api": 1 } }'></textarea>
+              <div class="fieldDescription">Advanced. A JSON object of features served by other services, each an object, copied into the document as is. The plugin's own features win over one of the same name.</div>
+            </div>
+          </div>
+          <div class="verticalSection">
+            <h2 class="sectionTitle">Continue Watching</h2>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="ContinueWatchingEnabled" type="checkbox" is="emby-checkbox" />
+                <span>Require three minutes of playback</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">A new movie or episode joins Continue Watching only after one playback of three minutes; short tries and seeks don't count. Saved positions and watched state are never changed. Works best with Playback &gt; Resume &gt; minimum resume percentage set to 0.</div>
+            </div>
+          </div>
+          <div>
+            <button is="emby-button" type="submit" class="raised button-submit block emby-button">
+              <span>Save</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+    <script type="text/javascript">
+      (function () {
+        var pluginId = '07f9d51f-020f-4b90-84b3-8e575fec0bea';
+        var page = document.querySelector('#AdafinConfigPage');
+        var field = function (id) { return page.querySelector('#' + id); };
+
+        // JSON.parse keeps the last of a repeated name; the server ignores such text whole. Runs on valid JSON only.
+        var repeatedName = function (text) {
+          var stack = [], expectKey = false;
+          for (var i = 0; i < text.length; i++) {
+            var c = text[i];
+            if (c === '"') {
+              var end = i + 1;
+              while (text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+              if (expectKey) {
+                var name = JSON.parse(text.slice(i, end + 1)), seen = stack[stack.length - 1];
+                if (seen[name]) return name;
+                seen[name] = true;
+                expectKey = false;
+              }
+              i = end;
+            } else if (c === '{') { stack.push(Object.create(null)); expectKey = true; }
+            else if (c === '[') { stack.push(null); expectKey = false; }
+            else if (c === '}' || c === ']') { stack.pop(); expectKey = false; }
+            else if (c === ',') { expectKey = stack[stack.length - 1] !== null; }
+          }
+          return null;
+        };
+
+        // The same rule the server applies: an object whose values are objects, with no name repeated.
+        var externalFeaturesError = function (text) {
+          if (!text.trim()) return null;
+          var parsed;
+          try { parsed = JSON.parse(text); } catch (e) { return 'External features is not valid JSON.'; }
+          var repeated = repeatedName(text);
+          if (repeated !== null) return 'External features repeats the name "' + repeated + '".';
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'External features must be a JSON object.';
+          for (var name in parsed) {
+            var value = parsed[name];
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return 'Feature "' + name + '" must be an object.';
+          }
+          return null;
+        };
+
+        page.addEventListener('pageshow', function () {
+          Dashboard.showLoadingMsg();
+          ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+            field('CapabilitiesEnabled').checked = config.CapabilitiesEnabled;
+            field('SeerrUrl').value = config.SeerrUrl || '';
+            field('ExternalFeatures').value = config.ExternalFeatures || '';
+            field('ContinueWatchingEnabled').checked = config.ContinueWatchingEnabled;
+            Dashboard.hideLoadingMsg();
+          });
+        });
+
+        page.querySelector('#AdafinConfigForm').addEventListener('submit', function (e) {
+          e.preventDefault();
+          var error = externalFeaturesError(field('ExternalFeatures').value);
+          if (error) { Dashboard.alert(error); return false; }
+          Dashboard.showLoadingMsg();
+          ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+            config.CapabilitiesEnabled = field('CapabilitiesEnabled').checked;
+            config.SeerrUrl = field('SeerrUrl').value.trim();
+            config.ExternalFeatures = field('ExternalFeatures').value.trim();
+            config.ContinueWatchingEnabled = field('ContinueWatchingEnabled').checked;
+            ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
+          });
+          return false;
+        });
+      })();
+    </script>
+  </div>
+</body>
+</html>

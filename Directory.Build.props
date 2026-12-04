@@ -1,0 +1,17 @@
+<Project>
+  <!--
+    Jellyfin 12 only. Jellyfin.Controller is pinned to the oldest server this plugin
+    supports and is never shipped: the server supplies it at runtime.
+    The release workflow stamps the version with -p:Version=X.Y.Z.W.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <JellyfinVersion>12.0.0</JellyfinVersion>
+    <JellyfinAbi>12.0.0.0</JellyfinAbi>
+    <Version>0.0.0.0</Version>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>
