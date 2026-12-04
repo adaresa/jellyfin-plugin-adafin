@@ -82,6 +82,13 @@
               <input id="WebHookLibraries" type="text" is="emby-input" placeholder="Manhwa" />
               <div class="fieldDescription">Books libraries, by name and comma-separated. Other libraries keep Jellyfin web's own views and reader.</div>
             </div>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="ManhwaRowsGrouped" type="checkbox" is="emby-checkbox" />
+                <span>Show manhwa by series in Jellyfin's home rows</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">For the libraries above, in every Jellyfin client: Continue Reading shows only the chapter read last of each series, and Recently Added shows series instead of chapters, as for shows. Other libraries are untouched.</div>
+            </div>
           </div>
           <div class="verticalSection">
             <h2 class="sectionTitle">Home</h2>
@@ -158,6 +165,7 @@
             field('ManhwaRenderThreads').value = config.ManhwaRenderThreads;
             field('WebHookEnabled').checked = config.WebHookEnabled;
             field('WebHookLibraries').value = config.WebHookLibraries || '';
+            field('ManhwaRowsGrouped').checked = config.ManhwaRowsGrouped;
             field('HomeEnabled').checked = config.HomeEnabled;
             Dashboard.hideLoadingMsg();
           });
@@ -180,6 +188,7 @@
             config.ManhwaRenderThreads = Math.min(4, Math.max(1, parseInt(field('ManhwaRenderThreads').value, 10) || 2));
             config.WebHookEnabled = field('WebHookEnabled').checked;
             config.WebHookLibraries = field('WebHookLibraries').value.trim();
+            config.ManhwaRowsGrouped = field('ManhwaRowsGrouped').checked;
             ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
           });
           return false;
