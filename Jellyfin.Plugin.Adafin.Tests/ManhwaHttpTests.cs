@@ -8,6 +8,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.Adafin.Api;
 using Jellyfin.Plugin.Adafin.Manhwa;
+using Jellyfin.Plugin.Adafin.Web;
 using MediaBrowser.Controller.Drawing;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
@@ -42,6 +43,13 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
     private readonly List<Book> _books = [];
     private readonly Dictionary<Guid, UserItemData> _data = [];
     private bool _enabled = true;
+    private bool _hook = true;
+    private string _hookLibraries = "Manhwa";
+    // Jellyfin web's item for the library itself (its books view), and a plain folder of series inside it.
+    private readonly CollectionFolder _view = new() { Id = Guid.NewGuid(), Name = "Manhwa" };
+    private readonly Folder _source = new() { Id = Guid.NewGuid(), Name = "Source (EN)" };
+    // Items in a Books library named "Comics"; every other item is in "Manhwa".
+    private readonly HashSet<Guid> _comics = [];
     private WebApplication _app = null!;
     private HttpClient _client = null!;
 
@@ -65,6 +73,7 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
         var one = AddChapter("Chapter 1.cbz", (720, 1600));
         AddChapter("Chapter 2.cbz", (720, 10_000), (720, 900));
         _series.ParentId = _location.Id;
+        _source.ParentId = _location.Id;
         _data[one.Id].Played = true;
         _data[one.Id].LastPlayedDate = new DateTime(2026, 11, 2, 0, 0, 0, DateTimeKind.Utc);
         _series.ImageInfos = [new ItemImageInfo { Type = ImageType.Primary, Path = Path.Combine(_directory, "folder.jpg"), DateModified = DateTime.UtcNow }];
@@ -74,6 +83,7 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
             ("GetItemById", 2) => CanSee((User?)arguments[1]) ? Find((Guid)arguments[0]!) : null,
             ("GetItemById", 1) => Find((Guid)arguments[0]!),
             ("GetItemList", 1) => Query((InternalItemsQuery)arguments[0]!),
+            ("GetCollectionFolders", 1) => new List<Folder> { new() { Name = _comics.Contains(((BaseItem)arguments[0]!).Id) ? "Comics" : "Manhwa" } },
             ("GetPeople", 1) when arguments[0] is BaseItem item && item.Id == _series.Id =>
                 new List<PersonInfo> { new() { Name = "Test Writer", Type = PersonKind.Author } },
             ("GetPeople", 1) => new List<PersonInfo>(),
@@ -99,6 +109,8 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
         builder.Services.AddSingleton(new TileService(
             new TileCache(Path.Combine(_directory, "tiles"), () => 1L << 30, TimeProvider.System, NullLogger.Instance), 2, NullLogger.Instance));
         builder.Services.AddSingleton(new ManhwaSwitch(() => _enabled, () => false));
+        builder.Services.AddSingleton(library);
+        builder.Services.AddSingleton(new WebSwitch(() => _enabled, () => _hook, () => _hookLibraries));
         builder.Services.AddControllers().AddApplicationPart(typeof(ManhwaController).Assembly);
         _app = builder.Build();
         _app.UseAuthentication();
@@ -117,7 +129,7 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
     }
 
     private BaseItem? Find(Guid id) =>
-        new BaseItem[] { Root, _location, _series }.Concat(_books).FirstOrDefault(item => item.Id == id);
+        new BaseItem[] { Root, _location, _series, _view, _source }.Concat(_books).FirstOrDefault(item => item.Id == id);
 
     private List<BaseItem> Query(InternalItemsQuery query)
     {
@@ -267,6 +279,84 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
         _enabled = false;
         using var off = await Get("/adafin/v1/manhwa/library", _reader);
         Assert.Equal(HttpStatusCode.NotFound, off.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheHookFindsManhwaInItsLibrariesOnly()
+    {
+        var chapter = await Json($"/adafin/v1/web/locate/{Id(_books[0].Id)}");
+        Assert.Equal(("chapter", Id(_series.Id), Id(_books[0].Id)), ((string)chapter["view"]!, (string)chapter["seriesId"]!, (string)chapter["chapterId"]!));
+        var series = await Json($"/adafin/v1/web/locate/{Id(_series.Id)}");
+        Assert.Equal(("series", Id(_series.Id)), ((string)series["view"]!, (string)series["seriesId"]!));
+        Assert.Null(series["chapterId"]);
+        // The library's own item, its location and a folder of series all open the library.
+        foreach (var folder in new BaseItem[] { _view, _location, _source })
+            Assert.Equal("""{"view":"library"}""", (await Json($"/adafin/v1/web/locate/{Id(folder.Id)}")).ToJsonString());
+        // A chapter alone in the library is a series of one.
+        var oneShot = AddChapter("One Shot.cbz", _location, (720, 1000));
+        Assert.Equal(Id(oneShot.Id), (string)(await Json($"/adafin/v1/web/locate/{Id(oneShot.Id)}"))["seriesId"]!);
+
+        // Another library's book, someone without access, nothing at all: Jellyfin web keeps them.
+        var comic = AddChapter("Comic.cbz", _location, (720, 1000));
+        _comics.Add(comic.Id);
+        foreach (var (id, user) in new[] { (comic.Id, _reader), (_books[0].Id, _outsider), (Guid.Empty, _reader), (Guid.NewGuid(), _reader) })
+        {
+            using var response = await Get($"/adafin/v1/web/locate/{Id(id)}", user);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+        using (var anonymous = await Get($"/adafin/v1/web/locate/{Id(_books[0].Id)}", null))
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+
+        // Named in any case, among others; the hook off, or manhwa off, and it finds nothing.
+        _hookLibraries = " comics , MANHWA ";
+        Assert.Equal(Id(comic.Id), (string)(await Json($"/adafin/v1/web/locate/{Id(comic.Id)}"))["chapterId"]!);
+        foreach (var off in new Action[] { () => _hookLibraries = "", () => _hook = false, () => _enabled = false })
+        {
+            (_hookLibraries, _hook, _enabled) = ("Manhwa", true, true);
+            off();
+            using var response = await Get($"/adafin/v1/web/locate/{Id(_books[0].Id)}", _reader);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+    }
+
+    [Fact]
+    public async Task ThePageAndTheHookAreAnonymousAndRevalidated()
+    {
+        foreach (var path in WebAssets.Paths)
+        {
+            var asset = WebAssets.Find(path)!;
+            var url = "/adafin/web/" + (path == "manhwa/index.html" ? "manhwa/" : path);
+            using var response = await Get(url, null);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal(asset.ContentType, response.Content.Headers.ContentType!.ToString());
+            Assert.True(response.Headers.CacheControl!.NoCache);
+            Assert.Equal($"\"{asset.Version}\"", response.Headers.ETag!.ToString());
+            Assert.Equal(asset.Content, await response.Content.ReadAsByteArrayAsync());
+            using var unchanged = await Get(url, null, response.Headers.ETag.ToString());
+            Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
+        }
+
+        // The page's address ends in a slash, so its files resolve beside it; the document has one address.
+        using (var direct = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = _client.BaseAddress })
+        using (var bare = await direct.GetAsync("/adafin/web/manhwa?x=1"))
+        {
+            Assert.Equal(HttpStatusCode.MovedPermanently, bare.StatusCode);
+            Assert.Equal("manhwa/?x=1", bare.Headers.Location!.OriginalString);
+        }
+        using (var page = await Get("/adafin/web/manhwa/", null))
+            Assert.Equal("frame-ancestors 'self'", page.Headers.GetValues("Content-Security-Policy").Single());
+        foreach (var missing in new[] { "manhwa/index.html", "manhwa/nothing.js", "nothing.js" })
+        {
+            using var response = await Get("/adafin/web/" + missing, null);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        }
+
+        // The hook goes with its setting; the page stays while manhwa is on.
+        _hook = false;
+        using (var hook = await Get("/adafin/web/hook.js", null)) Assert.Equal(HttpStatusCode.NotFound, hook.StatusCode);
+        using (var page = await Get("/adafin/web/manhwa/", null)) Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        _enabled = false;
+        using (var page = await Get("/adafin/web/manhwa/app.js", null)) Assert.Equal(HttpStatusCode.NotFound, page.StatusCode);
     }
 
     [Fact]

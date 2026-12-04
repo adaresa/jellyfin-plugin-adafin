@@ -1,12 +1,14 @@
 using Jellyfin.Plugin.Adafin.ContinueWatching;
 using Jellyfin.Plugin.Adafin.Home;
 using Jellyfin.Plugin.Adafin.Manhwa;
+using Jellyfin.Plugin.Adafin.Web;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Events.Session;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Plugins;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -44,6 +46,13 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             provider.GetRequiredService<ILogger<TileService>>()));
         services.AddSingleton<ManhwaCatalog>();
         services.AddHostedService<ManhwaWatcher>();
+
+        // Adafin web: the manhwa page, and the hook's script tag in Jellyfin web's page, switched per request.
+        services.AddSingleton(new WebSwitch(
+            () => Plugin.CurrentConfiguration.ManhwaEnabled,
+            () => Plugin.CurrentConfiguration.WebHookEnabled,
+            () => Plugin.CurrentConfiguration.WebHookLibraries));
+        services.AddSingleton<IStartupFilter, HookInjection>();
 
         // Home reads its switch per call too.
         services.AddSingleton(new HomeSwitch(() => Plugin.CurrentConfiguration.HomeEnabled));

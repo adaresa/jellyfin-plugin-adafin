@@ -206,6 +206,64 @@ both readers and every device agree. The plugin adds no progress route.
 - **Mark unread:** `{ "Played": false, "PlaybackPositionTicks": 0 }`, or `DELETE /UserPlayedItems/{chapterId}`.
 - Do not report reading through `/Sessions/Playing…`: Jellyfin marks a book finished when such a session stops.
 
+### `GET web/locate/{id}`
+
+For the hook in Jellyfin web ([below](#adafin-web)): where an item opens on the manhwa page. `{id}` is a chapter,
+a series folder, any folder above them, or the library itself. `Cache-Control: private, no-cache`.
+
+```json
+{ "view": "chapter", "seriesId": "4f0c…", "chapterId": "77d2…" }
+```
+
+| `view` | Opens |
+| --- | --- |
+| `chapter` | The reader at that chapter, with its `seriesId` and `chapterId`. |
+| `series` | The series page; `seriesId` is the folder. |
+| `library` | The library view (the library itself, or a folder that holds series). |
+
+**404** unless the item is in one of the admin's hook libraries (by library name, case ignored) and the caller can
+see it, and while the hook or manhwa is off. **401** without a signed-in user.
+
+## Adafin web
+
+A manhwa page for browsers, served by the plugin at **`/adafin/web/manhwa/`** (below any base path; outside
+`/adafin/v1/`, as it is a page and not a route of this contract). It reads the same api 2 documents as the app: a
+library (Continue reading and every series), a series (where to resume and its chapters) and a vertical-scroll
+reader. Switched on with manhwa.
+
+- **Files:** `GET /adafin/web/manhwa/` and the files beside it (`app.js`, `app.css`, …) are **anonymous** (they
+  hold no data), `Cache-Control: no-cache` with an `ETag` of their content. `/adafin/web/manhwa` redirects to the
+  trailing slash. The page may only be framed by its own origin (`frame-ancestors 'self'`).
+- **Views:** hash routes, so Back, reloads and links work under any base path: `#/` (library),
+  `#/series/{seriesId}`, `#/series/{seriesId}/chapter/{chapterId}` (`?page={n}`, 0-based, opens at that page; without
+  it, at the saved page).
+- **Sign-in:** the page shares Jellyfin web's origin and reads the session Jellyfin web keeps in the browser
+  (`localStorage.jellyfin_credentials`, the server matched by `System/Info/Public`). Data calls send that token.
+  With no session, or on **401**, it opens Jellyfin web's sign-in and returns to the same view after it; once per
+  browser session until a call works, then it asks instead.
+- **Progress:** as [above](#progress), in order: the page a chapter opens at, the page while reading (debounced,
+  and at once when the page is hidden or the chapter is left), and `Played` once the end of the chapter is in view
+  after the user has read on (an end already in view on opening doesn't count).
+
+### The hook
+
+A thin script in Jellyfin web sends the admin's **hook libraries** to the page. It is separate from the page:
+switched off, the page stays at its address and Jellyfin web is as shipped.
+
+- **Page:** a GET of Jellyfin web's page (`…/web`, `…/web/`, `…/web/index.html`, below any base path) gets
+  `<script defer data-adafin-hook src="../adafin/web/hook.js?v=…">` before `</head>`, from middleware ahead of
+  Jellyfin's own. The page is then `Cache-Control: no-cache` without validators; anything else is left as Jellyfin
+  serves it.
+- **`GET /adafin/web/hook.js`:** **anonymous**, `no-cache` with an `ETag`. **404** while the hook is off.
+- **Routes:** when Jellyfin web shows a library (`#/books?topParentId=`), a folder (`#/list?parentId=`) or an item
+  (`#/details?id=`), the hook asks `web/locate/{id}` and, on a match, replaces that view with the page's.
+- **Play:** it wraps Jellyfin web's `playbackManager.play`, found through webpack's chunk loader, so Read, Resume and
+  Play on a matching chapter open the page's reader (play from the beginning opens at page 0).
+- **Apps:** in the official apps and installed web apps the page opens in a full-screen frame over Jellyfin web,
+  with a history entry so Back closes it.
+- On **404** or any failure, Jellyfin web goes on as before. "Open in Jellyfin" on the page sends a chapter back to
+  Jellyfin web's own reader for that tab.
+
 ## Home feed
 
 Home's **Continue** and **New for you** rows for the caller, merged on the server in the order the app merges them

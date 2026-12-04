@@ -68,6 +68,22 @@
             </div>
           </div>
           <div class="verticalSection">
+            <h2 class="sectionTitle">Adafin web</h2>
+            <p class="fieldDescription">While manhwa is on, the plugin serves a manhwa page at <code>adafin/web/manhwa/</code> on this server: a library, series pages and a vertical-scroll reader, signed in with the browser's Jellyfin session.</p>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="WebHookEnabled" type="checkbox" is="emby-checkbox" />
+                <span>Open manhwa from Jellyfin web</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">The libraries below, their chapters and their Read buttons open the manhwa page instead of Jellyfin web's folders and book reader. Off leaves Jellyfin web as it ships. Browsers pick it up on their next page load.</div>
+            </div>
+            <div class="inputContainer">
+              <label class="inputLabel inputLabelUnfocused" for="WebHookLibraries">Libraries opened on the manhwa page</label>
+              <input id="WebHookLibraries" type="text" is="emby-input" placeholder="Manhwa" />
+              <div class="fieldDescription">Books libraries, by name and comma-separated. Other libraries keep Jellyfin web's own views and reader.</div>
+            </div>
+          </div>
+          <div class="verticalSection">
             <h2 class="sectionTitle">Home</h2>
             <div class="checkboxContainer checkboxContainer-withDescription">
               <label class="emby-checkbox-label">
@@ -140,6 +156,8 @@
             field('ManhwaPreRender').checked = config.ManhwaPreRender;
             field('ManhwaCacheSizeGb').value = config.ManhwaCacheSizeGb;
             field('ManhwaRenderThreads').value = config.ManhwaRenderThreads;
+            field('WebHookEnabled').checked = config.WebHookEnabled;
+            field('WebHookLibraries').value = config.WebHookLibraries || '';
             field('HomeEnabled').checked = config.HomeEnabled;
             Dashboard.hideLoadingMsg();
           });
@@ -160,6 +178,8 @@
             config.ManhwaCacheSizeGb = Math.max(1, parseInt(field('ManhwaCacheSizeGb').value, 10) || 10);
             config.HomeEnabled = field('HomeEnabled').checked;
             config.ManhwaRenderThreads = Math.min(4, Math.max(1, parseInt(field('ManhwaRenderThreads').value, 10) || 2));
+            config.WebHookEnabled = field('WebHookEnabled').checked;
+            config.WebHookLibraries = field('WebHookLibraries').value.trim();
             ApiClient.updatePluginConfiguration(pluginId, config).then(Dashboard.processPluginConfigurationUpdateResult);
           });
           return false;

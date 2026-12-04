@@ -34,4 +34,16 @@ public sealed class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>Pages rendered at the same time, 1 to 4 (each holds one page: ~40 MB typical, ~270 MB at the limits). Read at start.</summary>
     public int ManhwaRenderThreads { get; set; } = 2;
+
+    /// <summary>
+    /// The hook in Jellyfin web: its manhwa libraries, chapters and Read buttons open the Adafin web manhwa page
+    /// (served while manhwa is on, whatever this says). Off leaves Jellyfin web exactly as Jellyfin ships it.
+    /// </summary>
+    public bool WebHookEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Comma-separated names of the Books libraries the hook sends to the manhwa page. Other libraries keep Jellyfin
+    /// web's own views and reader. Empty switches the hook off.
+    /// </summary>
+    public string WebHookLibraries { get; set; } = "Manhwa";
 }

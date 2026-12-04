@@ -62,6 +62,30 @@ progress is Jellyfin's user data, shared with Jellyfin's web reader.
 
 Contract: [docs/api.md](docs/api.md#manhwa-api-2).
 
+### Adafin web
+
+Jellyfin web's own book reader fits each whole page to the screen's height, which leaves tall webtoon strips
+unreadable. With manhwa on, the plugin serves a manhwa page at `/adafin/web/manhwa/` on the Jellyfin server: a
+library with Continue reading, a page per series with its chapters, and a vertical-scroll reader. It works on
+desktop and phone widths and needs no build step.
+
+- It signs in with the Jellyfin web session already in the browser (same origin), and sends to Jellyfin web's
+  sign-in when there is none.
+- The reader opens at the saved page, loads tiles as they come near, saves the page while reading and when the
+  tab is hidden or closed, marks the chapter read at its end and offers the next one. Back and Escape close it.
+- Progress is the same Jellyfin user data the app and Jellyfin web's reader use. Nothing is reported as playback.
+- A chapter it can't show offers Jellyfin web's own reader instead.
+
+**Open manhwa from Jellyfin web** (on by default) adds a small script to Jellyfin web's page as Jellyfin serves it,
+so opening a library named under **Libraries opened on the manhwa page** (`Manhwa` by default), one of its
+series, or Read, Resume or Play on one of its chapters goes to the page. In the official apps, which show
+Jellyfin web, the page opens over it and Back returns. Every other library is untouched. The web folder is never
+written and no other plugin is needed; switching it off (or emptying the libraries) leaves Jellyfin web as shipped
+on its next load, and the page stays at its address. If a Jellyfin web update hides what the script hooks, Jellyfin
+web's own views open as before.
+
+Contract: [docs/api.md](docs/api.md#adafin-web).
+
 ## Develop
 
 Needs the .NET 10 SDK.
