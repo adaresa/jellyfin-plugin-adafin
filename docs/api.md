@@ -263,6 +263,9 @@ switched off, the page stays at its address and Jellyfin web is as shipped.
 - **`GET /adafin/web/hook.js`:** **anonymous**, `no-cache` with an `ETag`. **404** while the hook is off.
 - **Routes:** when Jellyfin web shows a library (`#/books?topParentId=`), a folder (`#/list?parentId=`) or an item
   (`#/details?id=`), the hook asks `web/locate/{id}` and, on a match, replaces that view with the page's.
+- **Header:** for a user who can see a hook library (their `UserViews`, each Books view asked of `web/locate/{id}`),
+  a **Manhwa** button (`menu_book`) among Jellyfin web's header buttons opens the page's library. Added again
+  whenever Jellyfin web redraws its header.
 - **Play:** it wraps Jellyfin web's `playbackManager.play`, found through webpack's chunk loader, so Read, Resume and
   Play on a matching chapter open the page's reader (play from the beginning opens at page 0).
 - **Apps:** in the official apps and installed web apps the page opens in a full-screen frame over Jellyfin web,
@@ -360,3 +363,19 @@ Not a route. When the admin turns it on, Jellyfin's own Resume endpoints (`/User
 `/Users/{userId}/Items/Resume`) leave out a new movie or episode until one playback of it has had three minutes
 of observed play. Pagination and `TotalRecordCount` are computed after the filter. Saved positions, watched state
 and Next Up are never changed. Details: the [README](../README.md#continue-watching).
+
+## Manhwa home rows
+
+Not a route. With manhwa on and **Show manhwa by series in Jellyfin's home rows** on (the default), Jellyfin's own
+home rows treat the hook libraries' chapters as shows' episodes, for every client (Jellyfin web, the official apps,
+other players):
+
+- **Resume** (`/UserItems/Resume`, `/Users/{userId}/Items/Resume`): of the chapters of one series, only the one
+  read last stays, in its place. Jellyfin is asked for the whole row; `StartIndex`, `Limit` and
+  `TotalRecordCount` are applied after. Everything else in the row is as Jellyfin has it.
+- **Latest** (`/Items/Latest`, `/Users/{userId}/Items/Latest`) with a `ParentId` of a hook library the user can see,
+  and `IncludeItemTypes` empty or with `Book` or `Folder`: the library's **series** (folders), newest first by their
+  newest chapter, at most `Limit` (20 by default), with Jellyfin's `IsPlayed` and the user's "hide played in
+  latest". The DTOs are Jellyfin's own for the query's `Fields`, image and user-data options.
+- Any other request, and any failure, is Jellyfin's response as it is. Chapters that are a series of their own (a
+  CBZ at the library's root) stay as they are.

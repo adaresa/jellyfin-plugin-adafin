@@ -82,7 +82,12 @@ series, or Read, Resume or Play on one of its chapters goes to the page. In the 
 Jellyfin web, the page opens over it and Back returns. Every other library is untouched. The web folder is never
 written and no other plugin is needed; switching it off (or emptying the libraries) leaves Jellyfin web as shipped
 on its next load, and the page stays at its address. If a Jellyfin web update hides what the script hooks, Jellyfin
-web's own views open as before.
+web's own views open as before. The script also puts a **Manhwa** button in Jellyfin web's header for users who
+can see one of those libraries.
+
+**Show manhwa by series in Jellyfin's home rows** (on by default) makes those libraries' home rows read like shows
+in every Jellyfin client: Continue Reading keeps only the chapter read last of each series, and Recently Added
+lists series instead of every new chapter.
 
 Contract: [docs/api.md](docs/api.md#adafin-web).
 
