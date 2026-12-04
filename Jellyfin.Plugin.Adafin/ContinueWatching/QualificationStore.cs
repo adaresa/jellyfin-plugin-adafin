@@ -35,6 +35,15 @@ public sealed class QualificationStore
 
     public bool? Get(string key) => _entries.TryGetValue(key, out var value) ? value : null;
 
+    /// <summary>The items that qualified for <paramref name="user"/>.</summary>
+    public IReadOnlyList<Guid> Qualified(Guid user)
+    {
+        var prefix = $"{user:N}/";
+        return _entries.Where(entry => entry.Value && entry.Key.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(entry => Guid.ParseExact(entry.Key[prefix.Length..], "N"))
+            .ToArray();
+    }
+
     public void Set(string key, bool value)
     {
         if (!Healthy || Get(key) == value) return;

@@ -24,18 +24,111 @@ public sealed class ManhwaRowsTests
     private static BaseItemDto Item(Guid id, int minutesAgo) =>
         new() { Id = id, UserData = new UserItemDataDto { Key = id.ToString("N"), ItemId = id, LastPlayedDate = DateTime.UtcNow.AddMinutes(-minutesAgo) } };
 
+    private static BaseItemDto Episode(Guid show, int minutesAgo)
+    {
+        var item = Item(Guid.NewGuid(), minutesAgo);
+        item.Type = BaseItemKind.Episode;
+        item.SeriesId = show;
+        return item;
+    }
+
+    private static IReadOnlyList<BaseItemDto> Group(
+        IReadOnlyList<BaseItemDto> items, Dictionary<Guid, Guid> manhwa,
+        Func<Guid, IReadOnlyList<BaseItemDto>, (BaseItemDto, DateTime?)?>? next = null, bool shows = true) =>
+        ManhwaRows.OnePerTitle(
+            items,
+            item => shows && item.Type == BaseItemKind.Episode ? item.SeriesId : null,
+            item => manhwa.TryGetValue(item.Id, out var series) ? series : null,
+            next ?? ((_, _) => null));
+
     [Fact]
-    public void Continue_Reading_keeps_the_chapter_read_last_of_each_series_in_its_place()
+    public void Continue_Watching_keeps_the_episode_played_last_of_each_show_and_every_movie()
+    {
+        var (show, other) = (Guid.NewGuid(), Guid.NewGuid());
+        var movie = Item(Guid.NewGuid(), 1);
+        var e5 = Episode(show, 2);
+        var x1 = Episode(other, 3);
+        var e4 = Episode(show, 4);
+        var movie2 = Item(Guid.NewGuid(), 5);
+        Assert.Equal([movie.Id, e5.Id, x1.Id, movie2.Id], Group([movie, e5, x1, e4, movie2], []).Select(item => item.Id));
+        // Off: Jellyfin's row.
+        Assert.Equal(5, Group([movie, e5, x1, e4, movie2], [], shows: false).Count);
+    }
+
+    [Fact]
+    public void Continue_Reading_shows_where_a_series_continues_at_the_time_it_was_last_read()
     {
         var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
-        var movie = Item(Guid.NewGuid(), 1);
-        var a3 = Item(Guid.NewGuid(), 2);
-        var b1 = Item(Guid.NewGuid(), 30);
-        var a2 = Item(Guid.NewGuid(), 60);
-        var b2 = Item(Guid.NewGuid(), 5); // read after b1, though Jellyfin's order put it later
-        var series = new Dictionary<Guid, Guid> { [a3.Id] = a, [a2.Id] = a, [b1.Id] = b, [b2.Id] = b };
-        var kept = ManhwaRows.LatestPerSeries([movie, a3, b1, a2, b2], item => series.TryGetValue(item.Id, out var s) ? s : null);
-        Assert.Equal([movie.Id, a3.Id, b2.Id], kept.Select(item => item.Id));
+        var movie = Item(Guid.NewGuid(), 10);
+        var a1 = Item(Guid.NewGuid(), 600); // a chapter left long ago
+        var b1 = Item(Guid.NewGuid(), 20);
+        var b2 = Item(Guid.NewGuid(), 30);
+        var manhwa = new Dictionary<Guid, Guid> { [a1.Id] = a, [b1.Id] = b, [b2.Id] = b };
+        // Series a: chapter 9 was finished a minute ago, so it continues at chapter 10, not in Jellyfin's row.
+        var a10 = Item(Guid.NewGuid(), 0);
+        a10.UserData = null;
+        var asked = new List<(Guid, int)>();
+        var row = Group([movie, b1, b2, a1], manhwa, (series, entries) =>
+        {
+            asked.Add((series, entries.Count));
+            return series == a ? (a10, DateTime.UtcNow.AddMinutes(-1)) : (b2, b1.UserData!.LastPlayedDate);
+        });
+        Assert.Equal([a10.Id, movie.Id, b2.Id], row.Select(item => item.Id));
+        Assert.Equal([(b, 2), (a, 1)], asked);
+    }
+
+    [Fact]
+    public void A_series_without_a_place_to_continue_keeps_its_chapter_read_last_and_no_times_no_reordering()
+    {
+        var a = Guid.NewGuid();
+        var a2 = Item(Guid.NewGuid(), 5);
+        var a3 = Item(Guid.NewGuid(), 3);
+        var movie = Item(Guid.NewGuid(), 4);
+        var manhwa = new Dictionary<Guid, Guid> { [a2.Id] = a, [a3.Id] = a };
+        Assert.Equal([a3.Id, movie.Id], Group([a2, movie, a3], manhwa).Select(item => item.Id));
+
+        // Without user data (enableUserData=false) Jellyfin's order stays.
+        var plain = new[] { new BaseItemDto { Id = Guid.NewGuid() }, new BaseItemDto { Id = Guid.NewGuid() } };
+        Assert.Equal(plain.Select(item => item.Id), Group(plain, []).Select(item => item.Id));
+    }
+
+    [Fact]
+    public void The_continue_watching_rule_runs_inside_this_filter()
+    {
+        // Outer filters have the lower order: the rule drops what doesn't qualify, then one card per title is kept.
+        Assert.True(ManhwaRowsFilter.FilterOrder < Jellyfin.Plugin.Adafin.ContinueWatching.ResumeFilter.FilterOrder);
+    }
+
+    [Fact]
+    public async Task Shows_alone_group_Resume_and_leave_Latest_to_Jellyfin()
+    {
+        var rows = new FakeRows { Enabled = false, ShowsBySeries = true, Latest = [new BaseItemDto()] };
+        var show = Guid.NewGuid();
+        var items = new[] { Episode(show, 1), Episode(show, 2), Item(Guid.NewGuid(), 3) };
+        rows.Series[items[2].Id] = Guid.NewGuid();
+        var run = await Resume(rows, items, start: 0, limit: 10);
+        Assert.Equal([items[0].Id, items[2].Id], run.Result.Items.Select(item => item.Id));
+        var latest = await Latest(rows, new() { ["userId"] = User, ["parentId"] = Manhwa, ["limit"] = 16 });
+        Assert.True(latest.Next);
+    }
+
+    [Fact]
+    public async Task Resume_puts_the_chapter_where_the_series_continues()
+    {
+        var rows = new FakeRows();
+        var a = Guid.NewGuid();
+        var items = new[] { Item(Guid.NewGuid(), 1), Item(Guid.NewGuid(), 2) };
+        rows.Series[items[0].Id] = rows.Series[items[1].Id] = a;
+        var next = new BaseItemDto { Id = Guid.NewGuid() };
+        rows.Next[a] = new ManhwaContinue(next.Id, DateTime.UtcNow);
+        rows.Items[next.Id] = next;
+        var run = await Resume(rows, items, start: 0, limit: 10);
+        Assert.Equal([next.Id], run.Result.Items.Select(item => item.Id));
+
+        // A place in the row is used as it is.
+        rows.Next[a] = new ManhwaContinue(items[1].Id, DateTime.UtcNow);
+        run = await Resume(rows, items, start: 0, limit: 10);
+        Assert.Same(items[1], Assert.Single(run.Result.Items));
     }
 
     [Fact]
@@ -258,7 +351,17 @@ public sealed class ManhwaRowsTests
     {
         public bool Enabled { get; set; } = true;
 
+        public bool ShowsBySeries { get; set; }
+
         public bool Throws { get; set; }
+
+        public Dictionary<Guid, ManhwaContinue> Next { get; } = [];
+
+        public Dictionary<Guid, BaseItemDto> Items { get; } = [];
+
+        public ManhwaContinue? Continue(Guid userId, Guid seriesId) => Next.GetValueOrDefault(seriesId);
+
+        public BaseItemDto? Item(Guid userId, Guid chapterId, DtoOptions options) => Items.GetValueOrDefault(chapterId);
 
         public Dictionary<Guid, Guid> Series { get; } = [];
 

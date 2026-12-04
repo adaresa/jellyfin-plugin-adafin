@@ -14,14 +14,34 @@ import * as api from './api.js';
 import { library, series } from './views.js';
 import { reader } from './reader.js';
 import { icon } from './ui.js';
-import { Fullscreen, appFullscreen, browserFullscreen } from './fullscreen.js';
+import { Fullscreen, appFullscreen, browserFullscreen, jellyfinApp } from './fullscreen.js';
 
 const FROM_JELLYFIN_KEY = 'adafin-web-from';
 const container = document.getElementById('app');
 let view = null;
 // The address the page shows: a history step that only ends full screen keeps it.
 let shown = location.hash;
-const fullscreen = new Fullscreen({ app: appFullscreen(window), browser: browserFullscreen(document) });
+const fullscreen = new Fullscreen({
+    app: appFullscreen(window),
+    browser: browserFullscreen(document),
+    platform: jellyfinApp(window),
+    storage: (() => { try { return window.localStorage; } catch (error) { return null; } })(),
+    hint: notice,
+});
+
+/** A short message at the bottom of the screen, gone after a while or on a tap. */
+function notice(text) {
+    const old = document.querySelector('.notice');
+    if (old) old.remove();
+    const element = document.createElement('div');
+    element.className = 'notice';
+    element.setAttribute('role', 'status');
+    element.textContent = text;
+    const close = () => element.remove();
+    element.addEventListener('click', close);
+    setTimeout(close, 8000);
+    document.body.appendChild(element);
+}
 
 const entry = () => history.state || {};
 

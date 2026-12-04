@@ -12,12 +12,18 @@ namespace Jellyfin.Plugin.Adafin.Manhwa;
 
 /// <summary>
 /// <see cref="IManhwaRows"/> on Jellyfin's Resume and Latest routes, for every client of the server (Jellyfin web,
-/// the apps, other players). Any failure leaves Jellyfin's own answer.
+/// the apps, other players): one card per manhwa series and per show in Resume, series in a manhwa library's Latest.
+/// Any failure leaves Jellyfin's own answer.
 /// </summary>
 public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter> logger) : IAsyncActionFilter, IOrderedFilter
 {
-    /// <summary>Just inside the Continue Watching filter: it pages what this one leaves, as Jellyfin would.</summary>
-    public const int FilterOrder = int.MinValue + 1;
+    /// <summary>
+    /// Outside every other Resume filter, the Continue Watching rule's included (<see cref="ContinueWatching.ResumeFilter"/>,
+    /// one inside): that rule first drops what doesn't qualify yet, then this one keeps one card per title. The
+    /// other way round, a show's newest episode, not yet qualified, would take its card and then be dropped,
+    /// leaving the show out altogether. This one pages the row.
+    /// </summary>
+    public const int FilterOrder = int.MinValue;
 
     /// <summary>Jellyfin's role claim for administrators (Jellyfin.Api's <c>UserRoles.Administrator</c>).</summary>
     private const string AdministratorRole = "Administrator";
@@ -26,7 +32,8 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
-        if (!rows.Enabled || context.ActionDescriptor is not ControllerActionDescriptor descriptor || Caller(context) is not { } user)
+        if (!(rows.Enabled || rows.ShowsBySeries) || context.ActionDescriptor is not ControllerActionDescriptor descriptor
+            || Caller(context) is not { } user)
         {
             await next();
             return;
@@ -34,10 +41,10 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
         switch ((descriptor.ControllerName, descriptor.ActionName))
         {
         case ("Items", "GetResumeItems" or "GetResumeItemsLegacy"):
-            await Resume(context, next);
+            await Resume(context, next, user);
             return;
         case ("UserLibrary", "GetLatestMedia" or "GetLatestMediaLegacy"):
-            if (!Latest(context, user)) await next();
+            if (!rows.Enabled || !Latest(context, user)) await next();
             return;
         default:
             await next();
@@ -45,8 +52,8 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
         }
     }
 
-    /// <summary>Asks Jellyfin for the whole row, keeps the chapter read last per series, then takes the page asked for.</summary>
-    private async Task Resume(ActionExecutingContext context, ActionExecutionDelegate next)
+    /// <summary>Asks Jellyfin for the whole row, keeps one card per title, then takes the page asked for.</summary>
+    private async Task Resume(ActionExecutingContext context, ActionExecutionDelegate next, Guid user)
     {
         var arguments = context.ActionArguments;
         arguments.TryGetValue("startIndex", out var requestedStart);
@@ -61,11 +68,21 @@ public sealed class ManhwaRowsFilter(IManhwaRows rows, ILogger<ManhwaRowsFilter>
         IReadOnlyList<BaseItemDto> items = query.Items;
         try
         {
-            items = ManhwaRows.LatestPerSeries(items, item => rows.SeriesOf(item.Id));
+            var shows = rows.ShowsBySeries;
+            var manhwa = rows.Enabled;
+            var options = Options(arguments);
+            items = ManhwaRows.OnePerTitle(
+                items,
+                item => shows && item.Type == BaseItemKind.Episode && item.SeriesId is { } series && series != Guid.Empty ? series : null,
+                item => manhwa ? rows.SeriesOf(item.Id) : null,
+                (series, entries) => rows.Continue(user, series) is { } next
+                    && (entries.FirstOrDefault(entry => entry.Id == next.ChapterId) ?? rows.Item(user, next.ChapterId, options)) is { } card
+                        ? (card, next.ReadAt)
+                        : null);
         }
         catch (Exception error)
         {
-            logger.LogWarning(error, "Could not group manhwa in Continue Reading; Jellyfin's row is shown");
+            logger.LogWarning(error, "Could not keep one card per title in Continue Watching; Jellyfin's row is shown");
         }
         IEnumerable<BaseItemDto> page = items.Skip(Math.Max(0, start));
         if (limit.HasValue) page = page.Take(Math.Max(0, limit.Value));

@@ -20,6 +20,11 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// <summary>Keep new movies and episodes out of Continue Watching until three minutes of real playback.</summary>
     public bool ContinueWatchingEnabled { get; set; }
 
+    /// <summary>
+    /// In Jellyfin's Continue Watching, for every client: one episode per show, the one played last. Movies stay.
+    /// </summary>
+    public bool ContinueWatchingBySeries { get; set; } = true;
+
     /// <summary>Serve manhwa api 2 from Books libraries and advertise it. Off, its routes answer 404.</summary>
     public bool ManhwaEnabled { get; set; }
 

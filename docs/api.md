@@ -249,7 +249,10 @@ reader. Switched on with manhwa.
   bar, the Android app the system bars, and both may turn the screen sideways (Android always; iPhone while the
   app's Rotation Lock setting is on). It stays on across views and adds a history entry, so Back ends it in place
   before going anywhere; it ends when the page or panel closes. Elsewhere it is the browser's Fullscreen API, which
-  the browser ends on Escape or Back. Where neither exists (Safari on iPhone) there is no button.
+  the browser ends on Escape or Back. Where neither exists (Safari on iPhone) there is no button. The Android app
+  has no button: its full screen always turns the screen sideways, and nothing in the page can keep it upright. In
+  the iPhone app the first full screen shows a one-time hint to turn off Rotation Lock in the app's settings for
+  portrait reading (the app offers the page no way to keep portrait).
 
 ### The hook
 
@@ -361,9 +364,16 @@ which has no per-title record of this kind).
 ## Continue Watching rule
 
 Not a route. When the admin turns it on, Jellyfin's own Resume endpoints (`/UserItems/Resume` and the legacy
-`/Users/{userId}/Items/Resume`) leave out a new movie or episode until one playback of it has had three minutes
-of observed play. Pagination and `TotalRecordCount` are computed after the filter. Saved positions, watched state
-and Next Up are never changed. Details: the [README](../README.md#continue-watching).
+`/Users/{userId}/Items/Resume`), and Home's `continue`, leave out a new movie, or a new show's episode, until one
+playback of it has had three minutes of observed play. An episode of a show the user is already watching (another
+of its episodes played, or qualified, for that user) is not left out, at any progress. Pagination and
+`TotalRecordCount` are computed after the filter. Saved positions, watched state and Next Up are never changed. Details: the [README](../README.md#continue-watching).
+
+**One episode per show** (on by default, independent of the rule above): in the same Resume responses, of one
+show's episodes only the one played last stays, in its show's first place; movies and everything else stay as they
+are. It runs after the rule above, so a show's newest episode that doesn't qualify yet can't take its show's card
+and then be left out (the show keeps its qualified episode). Like the manhwa rows below, it asks Jellyfin for the
+whole row and applies `StartIndex`, `Limit` and `TotalRecordCount` after; any failure leaves Jellyfin's row.
 
 ## Manhwa home rows
 
@@ -371,9 +381,12 @@ Not a route. With manhwa on and **Show manhwa by series in Jellyfin's home rows*
 home rows treat the hook libraries' chapters as shows' episodes, for every client (Jellyfin web, the official apps,
 other players):
 
-- **Resume** (`/UserItems/Resume`, `/Users/{userId}/Items/Resume`): of the chapters of one series, only the one
-  read last stays, in its place. Jellyfin is asked for the whole row; `StartIndex`, `Limit` and
-  `TotalRecordCount` are applied after. Everything else in the row is as Jellyfin has it.
+- **Resume** (`/UserItems/Resume`, `/Users/{userId}/Items/Resume`): one card per series, the chapter api 2's
+  `resume` gives (the rule the manhwa page and the app use): the chapter read last, or, when that one is finished,
+  the next unread one (a card without progress). A series is in the row only while Jellyfin has one of its chapters
+  in progress; when `resume` has none, its chapter in the row read last stays. The row is ordered newest first, a series
+  at the time it was last read, as Jellyfin orders Resume. Jellyfin is asked for the whole row; `StartIndex`,
+  `Limit` and `TotalRecordCount` are applied after. Everything else in the row is as Jellyfin has it.
 - **Latest** (`/Items/Latest`, `/Users/{userId}/Items/Latest`) with a `ParentId` of a hook library the user can see,
   and `IncludeItemTypes` empty or with `Book` or `Folder`: the library's **series** (folders), newest first by their
   newest chapter, at most `Limit` (20 by default), with Jellyfin's `IsPlayed` and the user's "hide played in

@@ -286,3 +286,11 @@ img { display: block; }
 .sheet header .text { flex: 1; min-width: 0; }
 .sheet header h2 { margin: 2px 0 0; font-size: 21px; font-weight: 600; }
 .sheet .units { overflow-y: auto; padding: 0 12px 0 20px; -webkit-overflow-scrolling: touch; }
+
+/* A short message (the Rotation Lock hint), above the reader's bars. */
+.notice {
+    position: fixed; z-index: 50; left: 50%; bottom: calc(24px + var(--safe-bottom)); transform: translateX(-50%);
+    width: max-content; max-width: calc(100% - 2 * var(--margin)); padding: 12px 16px; border-radius: var(--radius);
+    background: rgba(28, 28, 28, .96); border: 1px solid var(--edge); color: var(--text); font-size: 15px; line-height: 20px;
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}

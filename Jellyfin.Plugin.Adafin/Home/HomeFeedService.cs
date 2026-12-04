@@ -59,14 +59,14 @@ public sealed class HomeFeedService
     private readonly ManhwaCatalog _catalog;
     private readonly ManhwaSwitch _manhwa;
     private readonly TileService _tiles;
-    private readonly PlaybackTracker _tracker;
+    private readonly ContinueRule _rule;
     private readonly ContinueWatchingSwitch _continueWatching;
     private readonly HomeHides _hides;
     private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<(Guid User, string Excluded), (long At, Lazy<Task<Sources>> Value)> _shared = new();
 
     public HomeFeedService(ILibraryManager library, ITVSeriesManager tv, IUserDataManager userData, IDtoService dto,
-        ManhwaCatalog catalog, ManhwaSwitch manhwa, TileService tiles, PlaybackTracker tracker, ContinueWatchingSwitch continueWatching,
+        ManhwaCatalog catalog, ManhwaSwitch manhwa, TileService tiles, ContinueRule rule, ContinueWatchingSwitch continueWatching,
         HomeHides hides, TimeProvider clock)
     {
         _library = library;
@@ -76,7 +76,7 @@ public sealed class HomeFeedService
         _catalog = catalog;
         _manhwa = manhwa;
         _tiles = tiles;
-        _tracker = tracker;
+        _rule = rule;
         _continueWatching = continueWatching;
         _hides = hides;
         _clock = clock;
@@ -171,9 +171,9 @@ public sealed class HomeFeedService
                 Limit = _continueWatching.Enabled ? null : VideoLimit,
                 DtoOptions = LeanOptions,
             });
-            return _continueWatching.Enabled
-                ? found.Where(item => !_tracker.ShouldHide(user.Id, item.Id)).Take(VideoLimit).ToList()
-                : found;
+            if (!_continueWatching.Enabled) return found;
+            var hidden = _rule.Hidden(user.Id, found.Select(item => (item.Id, (item as Episode)?.SeriesId)).ToArray());
+            return found.Where(item => !hidden.Contains(item.Id)).Take(VideoLimit).ToList();
         });
 
         var nextUpTask = Task.Run(() => _tv.GetNextUp(new NextUpQuery

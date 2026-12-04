@@ -160,7 +160,8 @@ public sealed class HomeHttpTests : IAsyncLifetime
         builder.Services.AddSingleton(new HomeHides(Path.Combine(_directory, "home-hides.json"), _clock, NullLogger.Instance));
         builder.Services.AddSingleton(provider => new HomeFeedService(library, tv, userData, dto,
             new ManhwaCatalog(library, userData, images), new ManhwaSwitch(() => true, () => false), tiles,
-            _tracker, continueWatching, provider.GetRequiredService<HomeHides>(), _clock));
+            new ContinueRule(_tracker, library, users, NullLogger<ContinueRule>.Instance), continueWatching,
+            provider.GetRequiredService<HomeHides>(), _clock));
         builder.Services.AddControllers().AddApplicationPart(typeof(HomeController).Assembly);
         _app = builder.Build();
         _app.UseAuthentication();
