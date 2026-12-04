@@ -2,8 +2,10 @@ using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.Adafin.Api;
 using Jellyfin.Plugin.Adafin.ContinueWatching;
 using Jellyfin.Plugin.Adafin.Home;
@@ -52,6 +54,14 @@ public sealed class HomeHttpTests : IAsyncLifetime
     private readonly Episode _watched;
     private readonly Episode _next;
     private readonly Episode _arrived;
+    // A second library with a show watched long ago, and a show nobody follows with a fresh episode.
+    private readonly Folder _tvLibrary = new() { Id = Guid.NewGuid(), Name = "Shows" };
+    private readonly Folder _animeLibrary = new() { Id = Guid.NewGuid(), Name = "Anime" };
+    private readonly Series _anime = new() { Id = Guid.NewGuid(), Name = "An Anime" };
+    private readonly Series _stranger = new() { Id = Guid.NewGuid(), Name = "A Show Nobody Follows" };
+    private readonly Episode _animeWatched;
+    private readonly Episode _animeNew;
+    private readonly Episode _strangerNew;
     private readonly Folder _library = new() { Id = Guid.NewGuid(), Name = "library", ParentId = Guid.NewGuid() };
     private readonly Folder _series = new() { Id = Guid.NewGuid(), Name = "A Manhwa", SortName = "a manhwa" };
     private readonly Book _chapter;
@@ -71,6 +81,10 @@ public sealed class HomeHttpTests : IAsyncLifetime
         _watched = new Episode { Id = Guid.NewGuid(), Name = "Episode 1", SeriesId = _show.Id, DateCreated = Now.AddDays(-60) };
         _next = new Episode { Id = Guid.NewGuid(), Name = "Episode 2", SeriesId = _show.Id, DateCreated = Now.AddDays(-60) };
         _arrived = new Episode { Id = Guid.NewGuid(), Name = "Episode 3", SeriesId = _show.Id, DateCreated = Now.AddHours(-2) };
+        _animeWatched = new Episode { Id = Guid.NewGuid(), Name = "Anime 1", SeriesId = _anime.Id, DateCreated = Now.AddDays(-60) };
+        _animeNew = new Episode { Id = Guid.NewGuid(), Name = "Anime 2", SeriesId = _anime.Id, DateCreated = Now.AddHours(-1) };
+        _strangerNew = new Episode { Id = Guid.NewGuid(), Name = "Stranger 1", SeriesId = _stranger.Id, DateCreated = Now.AddMinutes(-30) };
+        Played(_animeWatched, hours: 30, played: true);
         _series.ParentId = _library.Id;
         _chapter = new Book { Id = Guid.NewGuid(), Name = "Chapter 1", Path = Path.Combine(_directory, "library", "A Manhwa", "Chapter 1.cbz"), ParentId = _series.Id, DateCreated = Now.AddDays(-5) };
         _series.ImageInfos = [new ItemImageInfo { Type = ImageType.Primary, Path = Path.Combine(_directory, "folder.jpg"), DateModified = Now }];
@@ -95,7 +109,8 @@ public sealed class HomeHttpTests : IAsyncLifetime
         var library = Proxy<ILibraryManager>.Make((method, arguments) => method.Name switch
         {
             "GetItemList" => Query((InternalItemsQuery)arguments![0]!),
-            "GetItemIds" => Sees(((InternalItemsQuery)arguments![0]!).User) ? new List<Guid> { _other.Id } : new List<Guid>(),
+            "GetItemIds" => Ids((InternalItemsQuery)arguments![0]!),
+            "GetUserRootFolder" => new TestRoot([_tvLibrary, _animeLibrary]),
             "GetItemById" when arguments!.Length == 1 => new BaseItem[] { _library, _series, _chapter }.FirstOrDefault(item => item.Id == (Guid)arguments[0]!),
             "GetPeople" => new List<PersonInfo>(),
             _ => throw new InvalidOperationException("Unexpected library call: " + method.Name),
@@ -173,10 +188,27 @@ public sealed class HomeHttpTests : IAsyncLifetime
             var resume = new BaseItem[] { _watching, _movie, _fresh }.Where(item => _data[item.Id].PlaybackPositionTicks > 0 || item == _fresh);
             return resume.Take(query.Limit ?? int.MaxValue).ToList();
         }
-        if (query.IsPlayed == true) return [_watched];
-        if (query.IsPlayed == false) return [_arrived];
+        if (query.IsPlayed == true) return [_watched, _animeWatched];
+        if (query.IsPlayed == false)
+            return new[] { _strangerNew, _arrived, _animeNew }.Where(episode => query.AncestorIds.Contains(episode.SeriesId)).Cast<BaseItem>().ToList();
         throw new InvalidOperationException("Unexpected query.");
     }
+
+    private Guid LibraryOf(Guid series) => series == _anime.Id ? _animeLibrary.Id : _tvLibrary.Id;
+
+    private List<Guid> Ids(InternalItemsQuery query)
+    {
+        lock (_queries) _queries.Add(query);
+        if (!Sees(query.User)) return [];
+        // Followed shows kept to the libraries asked; otherwise the favourites.
+        if (query.ItemIds.Length > 0) return query.ItemIds.Where(series => query.AncestorIds.Contains(LibraryOf(series))).ToList();
+        Assert.True(query.IsFavorite);
+        return [_other.Id];
+    }
+
+    private InternalItemsQuery Latest() => _queries.Single(query => query.IsPlayed == false);
+
+    private InternalItemsQuery Resume() => _queries.Single(query => query.IsResumable == true);
 
     private async Task<HttpResponseMessage> Send(HttpMethod method, string path, User? user, string? body = null)
     {
@@ -235,16 +267,81 @@ public sealed class HomeHttpTests : IAsyncLifetime
     [Fact]
     public async Task NewForYouCountsTheShowsArrivalAndPlaysItsNextUp()
     {
-        var entry = Assert.Single(await Entries("new"))!;
+        var entries = await Entries("new");
+        Assert.Equal([Id(_arrived.Id), Id(_animeNew.Id)], entries.Select(Shown));
+        var entry = entries[0]!;
         Assert.Equal("jellyfin", (string)entry["kind"]!);
         Assert.Equal(Id(_arrived.Id), (string)entry["item"]!["Id"]!);
         Assert.Equal(Id(_next.Id), (string)entry["play"]!["Id"]!);
         Assert.Equal(1, (int)entry["newCount"]!);
         Assert.Equal("2026-12-04T10:00:00.000Z", (string)entry["newAt"]!);
         Assert.Equal("2026-12-04T09:00:00.000Z", (string)entry["activityAt"]!);
-        var latest = _queries.Single(query => query.IsPlayed == false);
-        Assert.Equal(Now.AddDays(-30), latest.MinDateCreated);
-        Assert.Equal(HomeFeedService.LatestLimit, latest.Limit);
+        Assert.Equal(Now.AddDays(-30), Latest().MinDateCreated);
+    }
+
+    [Fact]
+    public async Task NewForYouAsksOnlyForTheShowsTheUserFollows()
+    {
+        // Followed: in progress, next up, watched, or favourite. A show nobody follows is never asked, so its bulk
+        // import cannot push the followed shows' episodes out.
+        Assert.DoesNotContain(Id(_strangerNew.Id), (await Entries("new")).Select(Shown));
+        Assert.Equal(new[] { _other.Id, _show.Id, _anime.Id }.Order(), Latest().AncestorIds.Order());
+        Assert.Empty(Resume().AncestorIds);
+        Assert.DoesNotContain(_queries, query => query.ItemIds.Length > 0); // nothing kept out: no library check
+    }
+
+    [Fact]
+    public async Task LibrariesKeptOutOfLatestLeaveNewForYouAndResume()
+    {
+        _viewer.SetPreference(PreferenceKind.LatestItemExcludes, [_animeLibrary.Id]);
+        Assert.Equal([Id(_arrived.Id)], (await Entries("new")).Select(Shown));
+        Assert.Equal([_tvLibrary.Id], Resume().AncestorIds); // as Jellyfin's own Resume route asks
+        Assert.DoesNotContain(_anime.Id, Latest().AncestorIds);
+    }
+
+    [Fact]
+    public async Task LibrariesTheAppHidesLeaveNewForYouButNotContinue()
+    {
+        var all = await Entries("continue");
+        Assert.Equal([Id(_arrived.Id)], (await Entries("new?excludeLibraries=" + _animeLibrary.Id)).Select(Shown));
+        Assert.Equal(all.Select(Shown), (await Entries("continue?excludeLibraries=" + Id(_animeLibrary.Id))).Select(Shown));
+        Assert.All(_queries.Where(query => query.IsResumable == true), query => Assert.Empty(query.AncestorIds)); // as the app asked Resume
+        // Each set of libraries has its own lookups; the same set shares them, however it is written.
+        Assert.Equal(2, _queries.Count(query => query.IsPlayed == false));
+        Assert.Equal(2, (await Entries("new")).Count); // shares the first, unfiltered lookups
+        Assert.Equal(2, _queries.Count(query => query.IsPlayed == false));
+    }
+
+    [Theory]
+    [InlineData("nope")]
+    [InlineData("00000000000000000000000000000000")]
+    [InlineData("4f0c2a9b1d3e4f5a8b7c6d5e4f3a2b1c,x")]
+    public async Task AMalformedLibraryListIsABadRequest(string value)
+    {
+        foreach (var feed in new[] { "continue", "new" })
+        {
+            using var response = await Send(HttpMethod.Get, $"/adafin/v1/home/{feed}?excludeLibraries={value}", _viewer);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+    }
+
+    [Fact]
+    public void LibraryListsAreCommaSeparatedIdsInEitherForm()
+    {
+        var (a, b) = (Guid.NewGuid(), Guid.NewGuid());
+        Assert.Equal([a, b], HomeController.LibraryIds($" {a:N} ,{b:D},")!);
+        Assert.Empty(HomeController.LibraryIds(null)!);
+        Assert.Null(HomeController.LibraryIds(string.Join(',', Enumerable.Range(0, 101).Select(_ => Guid.NewGuid()))));
+    }
+
+    [Fact]
+    public async Task IdleUsersLookupsAreDropped()
+    {
+        await Entries("continue");
+        _clock.Now = _clock.Now.AddSeconds(3);
+        // The viewer's old lookups go when anyone's new ones are made.
+        Assert.Empty(await Entries("continue", _outsider));
+        Assert.Equal(1, _app.Services.GetRequiredService<HomeFeedService>().SharedCount);
     }
 
     [Fact]
@@ -323,7 +420,7 @@ public sealed class HomeHttpTests : IAsyncLifetime
         var session = new SessionInfo(null!, NullLogger.Instance) { Id = "device", UserId = _viewer.Id };
         await _tracker.OnEvent(new PlaybackStartEventArgs { Item = _fresh, Users = [_viewer], Session = session, PlaySessionId = "one" });
         Assert.DoesNotContain(Id(_fresh.Id), (await Entries("continue")).Select(Shown));
-        Assert.Null(_queries.Single(query => query.IsResumable == true).Limit); // filtered before the limit
+        Assert.Null(Resume().Limit); // filtered before the limit
 
         _continueWatching = false;
         _clock.Now = _clock.Now.AddSeconds(3);
@@ -356,4 +453,10 @@ public sealed class HomeHttpTests : IAsyncLifetime
         Assert.DoesNotContain(typeof(HomeController).GetMethods(), method => method.GetCustomAttribute<AllowAnonymousAttribute>() is not null);
         Assert.Equal("adafin/v1/home", typeof(HomeController).GetCustomAttribute<RouteAttribute>()!.Template);
     }
+}
+
+/// <summary>Jellyfin's root of the user's libraries, holding the given ones.</summary>
+public sealed class TestRoot(IReadOnlyList<Folder> libraries) : UserRootFolder
+{
+    public override List<BaseItem> GetChildren(User user, bool includeLinkedChildren, InternalItemsQuery? query = null) => [.. libraries];
 }

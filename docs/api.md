@@ -216,7 +216,10 @@ are Jellyfin's own. Every route is **404** while the admin has Home switched off
 
 ### `GET home/continue` and `GET home/new`
 
-`Cache-Control: private, no-cache`. Both answer
+`Cache-Control: private, no-cache`. Optional query parameter `excludeLibraries`: comma-separated library ids (the
+user's views, as `/UserViews` gives them) that the app hides, at most 100; **400** when any is not an id. Like the
+app's own merge, it applies to New for you's episodes and leaves Continue alone. Send the same value to both feeds,
+so they share their lookups. Both answer
 
 ```json
 {
@@ -247,12 +250,15 @@ limit.
 
 **New for you:** episodes of followed shows (watched, with a next up, or marked favourite) added after the show was
 last watched and within the last 30 days, one entry per show counting them; and manhwa series with `new` chapters.
+Only followed shows are asked (up to 200 episodes across them), so a large import of another show never pushes
+theirs out. Shows in a library kept out of "latest" in the user's Jellyfin settings, or named in `excludeLibraries`,
+are left out.
 Titles watched or read most recently first; a followed show never watched follows, newest arrival first. The card
 is the show's new next up when it has one, else its newest arrival; `play` is the show's episode in progress, else
 its next up, else the card.
 
-The two feeds share one set of lookups for a moment (two seconds, dropped at once when the caller's user data
-changes), so asking both at the same time costs one set of queries.
+The two feeds share one set of lookups for a moment, per caller and `excludeLibraries`: two seconds, dropped at
+once when the caller's user data changes. Asking both at the same time costs one set of queries.
 
 ### `POST home/continue/hide`
 

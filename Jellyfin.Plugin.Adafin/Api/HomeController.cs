@@ -19,27 +19,32 @@ namespace Jellyfin.Plugin.Adafin.Api;
 public sealed class HomeController(IUserManager userManager, HomeFeedService feed, HomeHides hides, HomeSwitch enabled) : ControllerBase
 {
     private const int MaxBody = 4096;
+    private const int MaxLibraries = 100;
 
     [HttpGet("continue")]
     [Produces(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetContinue()
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetContinue([FromQuery] string? excludeLibraries)
     {
         if (!enabled.Enabled) return NotFound();
         if (Caller() is not { } user) return Unauthorized();
-        return Json((await feed.ContinueAsync(user).ConfigureAwait(false)).ToJsonString());
+        if (LibraryIds(excludeLibraries) is not { } excluded) return BadRequest();
+        return Json((await feed.ContinueAsync(user, excluded).ConfigureAwait(false)).ToJsonString());
     }
 
     [HttpGet("new")]
     [Produces(MediaTypeNames.Application.Json)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetNew()
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetNew([FromQuery] string? excludeLibraries)
     {
         if (!enabled.Enabled) return NotFound();
         if (Caller() is not { } user) return Unauthorized();
-        return Json((await feed.NewAsync(user).ConfigureAwait(false)).ToJsonString());
+        if (LibraryIds(excludeLibraries) is not { } excluded) return BadRequest();
+        return Json((await feed.NewAsync(user, excluded).ConfigureAwait(false)).ToJsonString());
     }
 
     /// <summary>Takes a title out of Continue until there is new activity on it: <c>{ titleKey, key, activityAt? }</c>.</summary>
@@ -85,6 +90,18 @@ public sealed class HomeController(IUserManager userManager, HomeFeedService fee
 
     private Jellyfin.Database.Implementations.Entities.User? Caller() =>
         Guid.TryParse(User.FindFirst("Jellyfin-UserId")?.Value, out var id) && id != Guid.Empty ? userManager.GetUserById(id) : null;
+
+    /// <summary>Comma-separated library ids; empty for none, null when any is not an id or there are too many.</summary>
+    internal static Guid[]? LibraryIds(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return [];
+        var parts = value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length > MaxLibraries) return null;
+        var ids = new Guid[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+            if (!Guid.TryParse(parts[i], out ids[i]) || ids[i] == Guid.Empty) return null;
+        return ids;
+    }
 
     private ContentResult Json(string document)
     {

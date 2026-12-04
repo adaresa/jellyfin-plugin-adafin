@@ -35,7 +35,8 @@ public sealed class HomeFeedService
 {
     public const int VideoLimit = 20;
     public const int RecentlyPlayedLimit = 60;
-    public const int LatestLimit = 80;
+    /// <summary>New for you's candidates, across the shows followed.</summary>
+    public const int LatestLimit = 200;
     public static readonly TimeSpan NextUpCutoff = TimeSpan.FromDays(90);
     public static readonly TimeSpan SharedFor = TimeSpan.FromSeconds(2);
 
@@ -62,7 +63,7 @@ public sealed class HomeFeedService
     private readonly ContinueWatchingSwitch _continueWatching;
     private readonly HomeHides _hides;
     private readonly TimeProvider _clock;
-    private readonly ConcurrentDictionary<Guid, (long At, Lazy<Task<Sources>> Value)> _shared = new();
+    private readonly ConcurrentDictionary<(Guid User, string Excluded), (long At, Lazy<Task<Sources>> Value)> _shared = new();
 
     public HomeFeedService(ILibraryManager library, ITVSeriesManager tv, IUserDataManager userData, IDtoService dto,
         ManhwaCatalog catalog, ManhwaSwitch manhwa, TileService tiles, PlaybackTracker tracker, ContinueWatchingSwitch continueWatching,
@@ -85,47 +86,75 @@ public sealed class HomeFeedService
 
     private sealed record Sources(VideoSources Video, IReadOnlyDictionary<Guid, BaseItem> Items, IReadOnlyList<LibrarySeriesDto> Manhwa, DateTime Now);
 
-    public async Task<JsonObject> ContinueAsync(User user)
+    /// <param name="excludeLibraries">Libraries the app hides: New for you leaves out their episodes, as the app's own merge did.</param>
+    public async Task<JsonObject> ContinueAsync(User user, IReadOnlyCollection<Guid> excludeLibraries)
     {
-        var sources = await SourcesFor(user).ConfigureAwait(false);
+        var sources = await SourcesFor(user, excludeLibraries).ConfigureAwait(false);
         var hides = _hides.List(user.Id);
         var entries = HomeMerge.Continue(sources.Video, sources.Manhwa,
             hides.Count == 0 ? null : entry => hides.Any(hide => hide.Covers(entry)));
         return Document(entries, sources, user);
     }
 
-    public async Task<JsonObject> NewAsync(User user)
+    /// <inheritdoc cref="ContinueAsync"/>
+    public async Task<JsonObject> NewAsync(User user, IReadOnlyCollection<Guid> excludeLibraries)
     {
-        var sources = await SourcesFor(user).ConfigureAwait(false);
+        var sources = await SourcesFor(user, excludeLibraries).ConfigureAwait(false);
         return Document(HomeMerge.New(sources.Video, sources.Manhwa, sources.Now), sources, user);
     }
 
-    /// <summary>Drops the shared lookups of one user, so the next request reads afresh.</summary>
-    public void Forget(Guid user) => _shared.TryRemove(user, out _);
+    /// <summary>Sets of lookups held, for tests.</summary>
+    internal int SharedCount => _shared.Count;
 
-    private async Task<Sources> SourcesFor(User user)
+    /// <summary>Drops the shared lookups of one user, so the next request reads afresh.</summary>
+    public void Forget(Guid user)
     {
-        var shared = _shared.AddOrUpdate(user.Id, _ => Fresh(user),
-            (_, known) => _clock.GetElapsedTime(known.At) < SharedFor ? known : Fresh(user));
+        foreach (var key in _shared.Keys)
+            if (key.User == user) _shared.TryRemove(key, out _);
+    }
+
+    /// <summary>The lookups, shared by requests a moment apart that ask for the same user and libraries.</summary>
+    private async Task<Sources> SourcesFor(User user, IReadOnlyCollection<Guid> excludeLibraries)
+    {
+        var excluded = excludeLibraries.Distinct().Order().ToArray();
+        var key = (user.Id, string.Join(',', excluded.Select(ManhwaDocuments.Id)));
+        var fresh = false;
+        var shared = _shared.AddOrUpdate(key, _ => Fresh(), (_, known) => Live(known) ? known : Fresh());
+        if (fresh) Sweep();
         try
         {
             return await shared.Value.Value.ConfigureAwait(false);
         }
         catch
         {
-            _shared.TryRemove(new KeyValuePair<Guid, (long, Lazy<Task<Sources>>)>(user.Id, shared));
+            _shared.TryRemove(new KeyValuePair<(Guid, string), (long, Lazy<Task<Sources>>)>(key, shared));
             throw;
+        }
+
+        (long, Lazy<Task<Sources>>) Fresh()
+        {
+            fresh = true;
+            return (_clock.GetTimestamp(), new Lazy<Task<Sources>>(() => ReadAsync(user, excluded), LazyThreadSafetyMode.ExecutionAndPublication));
         }
     }
 
-    private (long, Lazy<Task<Sources>>) Fresh(User user) =>
-        (_clock.GetTimestamp(), new Lazy<Task<Sources>>(() => ReadAsync(user), LazyThreadSafetyMode.ExecutionAndPublication));
+    private bool Live((long At, Lazy<Task<Sources>> Value) shared) => _clock.GetElapsedTime(shared.At) < SharedFor;
 
-    /// <summary>The lookups, each on its own: they run at once, as the app's requests did.</summary>
-    private async Task<Sources> ReadAsync(User user)
+    /// <summary>Drops lookups past their moment, so a user who has left Home holds nothing.</summary>
+    private void Sweep()
+    {
+        foreach (var (key, shared) in _shared)
+            if (!Live(shared)) _shared.TryRemove(new KeyValuePair<(Guid, string), (long, Lazy<Task<Sources>>)>(key, shared));
+    }
+
+    /// <summary>
+    /// The lookups. Those that need nothing else run at once, as the app's requests did; New for you's candidates
+    /// follow, since they are asked only of the shows the user follows.
+    /// </summary>
+    private async Task<Sources> ReadAsync(User user, IReadOnlyCollection<Guid> excludeLibraries)
     {
         var now = _clock.GetUtcNow().UtcDateTime;
-        var ancestors = VisibleLibraries(user);
+        var latestExcludes = user.GetPreferenceValues<Guid>(PreferenceKind.LatestItemExcludes);
 
         var resumeTask = Task.Run(() =>
         {
@@ -137,7 +166,7 @@ public sealed class HomeFeedService
                 Recursive = true,
                 IsVirtualItem = false,
                 CollapseBoxSetItems = false,
-                AncestorIds = ancestors,
+                AncestorIds = VisibleLibraries(user, latestExcludes),
                 // The rule filters before the limit, as it does for Jellyfin's Resume route.
                 Limit = _continueWatching.Enabled ? null : VideoLimit,
                 DtoOptions = LeanOptions,
@@ -167,20 +196,6 @@ public sealed class HomeFeedService
             DtoOptions = LeanOptions,
         }));
 
-        // New for you's candidates: unwatched episodes young enough to count as new.
-        var latestTask = Task.Run(() => _library.GetItemList(new InternalItemsQuery(user)
-        {
-            IncludeItemTypes = [BaseItemKind.Episode],
-            OrderBy = [(ItemSortBy.DateCreated, SortOrder.Descending)],
-            IsPlayed = false,
-            IsVirtualItem = false,
-            Recursive = true,
-            MinDateCreated = now - HomeMerge.NewMaxAge,
-            AncestorIds = ancestors,
-            Limit = LatestLimit,
-            DtoOptions = LeanOptions,
-        }));
-
         var favoritesTask = Task.Run(() => _library.GetItemIds(new InternalItemsQuery(user)
         {
             IncludeItemTypes = [BaseItemKind.Series],
@@ -193,10 +208,38 @@ public sealed class HomeFeedService
                 .Select(series => ManhwaDocuments.LibraryEntry(series, Facts)).ToArray()
             : []);
 
-        await Task.WhenAll(resumeTask, nextUpTask, recentlyPlayedTask, latestTask, favoritesTask, manhwaTask).ConfigureAwait(false);
-        var (resume, nextUp, recentlyPlayed, latest) = (resumeTask.Result, nextUpTask.Result, recentlyPlayedTask.Result, latestTask.Result);
-        var favorites = favoritesTask.Result;
-        var manhwa = manhwaTask.Result;
+        await Task.WhenAll(resumeTask, nextUpTask, recentlyPlayedTask, favoritesTask).ConfigureAwait(false);
+        var (resume, nextUp, recentlyPlayed, favorites) = (resumeTask.Result, nextUpTask.Result, recentlyPlayedTask.Result, favoritesTask.Result);
+
+        // New for you's candidates: unwatched episodes, young enough to be new, of the shows the merge counts as
+        // followed. Asked of those shows alone, so no other show's bulk import can crowd them out.
+        var followed = resume.Concat(nextUp).Concat(recentlyPlayed).OfType<Episode>()
+            .Select(episode => episode.SeriesId).Concat(favorites)
+            .Where(series => series != Guid.Empty).Distinct().ToArray();
+        var hidden = latestExcludes.Concat(excludeLibraries).Distinct().ToArray();
+        if (followed.Length > 0 && hidden.Length > 0)
+        {
+            followed = _library.GetItemIds(new InternalItemsQuery(user)
+            {
+                IncludeItemTypes = [BaseItemKind.Series],
+                ItemIds = followed,
+                AncestorIds = VisibleLibraries(user, hidden),
+                Recursive = true,
+            }).ToArray();
+        }
+        var latest = followed.Length == 0 ? [] : _library.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = [BaseItemKind.Episode],
+            OrderBy = [(ItemSortBy.DateCreated, SortOrder.Descending)],
+            IsPlayed = false,
+            IsVirtualItem = false,
+            Recursive = true,
+            MinDateCreated = now - HomeMerge.NewMaxAge,
+            AncestorIds = followed,
+            Limit = LatestLimit,
+            DtoOptions = LeanOptions,
+        });
+        var manhwa = await manhwaTask.ConfigureAwait(false);
 
         var items = new Dictionary<Guid, BaseItem>();
         foreach (var item in resume.Concat(nextUp).Concat(recentlyPlayed).Concat(latest)) items.TryAdd(item.Id, item);
@@ -216,12 +259,12 @@ public sealed class HomeFeedService
     private ChapterFacts? Facts(ChapterSource chapter) => chapter.Path is { } path ? _tiles.Facts(chapter.Id, path) : null;
 
     /// <summary>
-    /// The libraries to ask when the user keeps some out of "latest" (as Jellyfin's Resume route does); empty for all.
+    /// The user's libraries without <paramref name="excluded"/>, to ask when some are kept out (as Jellyfin's Resume
+    /// route does with "latest" excludes); empty, for all, when none are.
     /// </summary>
-    private Guid[] VisibleLibraries(User user)
+    private Guid[] VisibleLibraries(User user, IReadOnlyCollection<Guid> excluded)
     {
-        var excluded = user.GetPreferenceValues<Guid>(PreferenceKind.LatestItemExcludes);
-        if (excluded.Length == 0) return [];
+        if (excluded.Count == 0) return [];
         return _library.GetUserRootFolder().GetChildren(user, true)
             .Where(item => item is Folder && !excluded.Contains(item.Id))
             .Select(item => item.Id)
