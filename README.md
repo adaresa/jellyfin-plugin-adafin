@@ -13,6 +13,10 @@ Each has its own switch under **Dashboard > Plugins > Adafin**.
   an optional Seerr URL and features served by other services. Contract: [docs/api.md](docs/api.md).
 - **Continue Watching** (off by default): see below.
 - **Manhwa** (off by default): see below.
+- **Home** (off by default): Home's Continue and New for you rows in one request each, merged on the server for
+  the caller, with "Remove from Continue" shared by every device. Includes manhwa when that is on, and follows the
+  Continue Watching rule. Hides live in `data/adafin/home-hides.json`. Contract:
+  [docs/api.md](docs/api.md#home-feed).
 
 ## Install
 

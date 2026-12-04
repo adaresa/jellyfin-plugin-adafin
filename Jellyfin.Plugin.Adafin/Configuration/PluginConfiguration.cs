@@ -29,6 +29,9 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// <summary>The size bound of the tile cache, in GiB. Chapters read least recently are removed first.</summary>
     public int ManhwaCacheSizeGb { get; set; } = 10;
 
+    /// <summary>Serve Home's Continue and New for you feeds and advertise them. Off, their routes answer 404.</summary>
+    public bool HomeEnabled { get; set; }
+
     /// <summary>Pages rendered at the same time, 1 to 4 (each holds one page: ~40 MB typical, ~270 MB at the limits). Read at start.</summary>
     public int ManhwaRenderThreads { get; set; } = 2;
 }

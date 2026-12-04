@@ -1,4 +1,5 @@
 using Jellyfin.Plugin.Adafin.ContinueWatching;
+using Jellyfin.Plugin.Adafin.Home;
 using Jellyfin.Plugin.Adafin.Manhwa;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
@@ -43,5 +44,13 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             provider.GetRequiredService<ILogger<TileService>>()));
         services.AddSingleton<ManhwaCatalog>();
         services.AddHostedService<ManhwaWatcher>();
+
+        // Home reads its switch per call too.
+        services.AddSingleton(new HomeSwitch(() => Plugin.CurrentConfiguration.HomeEnabled));
+        services.AddSingleton(provider => new HomeHides(
+            Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath, "adafin", "home-hides.json"),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<HomeHides>>()));
+        services.AddSingleton<HomeFeedService>();
     }
 }

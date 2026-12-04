@@ -112,6 +112,16 @@ public sealed class CapabilitiesTests
     }
 
     [Fact]
+    public void HomeIsOffByDefaultAndSwitchedOnIsApiOneWithItsRoutesRelativeToTheDocument()
+    {
+        Assert.Null(Features(new PluginConfiguration())["home"]);
+        var features = Features(new PluginConfiguration { HomeEnabled = true, ExternalFeatures = """{ "home": { "api": 9 } }""" });
+        Assert.Equal(
+            """{"api":1,"continue":"home/continue","new":"home/new","hide":"home/continue/hide","unhide":"home/continue/unhide"}""",
+            features["home"]!.ToJsonString());
+    }
+
+    [Fact]
     public void TheRouteIsAnAnonymousGet()
     {
         var action = typeof(CapabilitiesController).GetMethod(nameof(CapabilitiesController.GetCapabilities))!;

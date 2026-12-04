@@ -27,6 +27,7 @@ carries user data, credentials or anything secret.
 | `features` | One object per feature, keyed by name. Empty when nothing is offered. |
 | `features.seerr.url` | The admin's Seerr URL: absolute `http` or `https`, no credentials, query or fragment, no trailing slash. Absent when not set or not valid. |
 | `features.manhwa` | Manhwa api 2 ([below](#manhwa-api-2)) when the admin has switched it on: `{ "api": 2, "base": "manhwa" }`. |
+| `features.home` | The Home feed ([below](#home-feed)) when the admin has switched it on: `{ "api": 1, "continue": "home/continue", "new": "home/new", "hide": "home/continue/hide", "unhide": "home/continue/unhide" }`. |
 | any other `features.*` | **External features**, set by the admin as a JSON object (below). |
 
 **404** when the admin has switched capabilities off, or on a server without this plugin. Clients treat 404 as
@@ -54,8 +55,8 @@ Each entry is copied into `features` as is. Entries that are not objects are dro
 an object is ignored whole. A feature this plugin serves itself (today `seerr`) wins over an external entry of the
 same name. The document is public: never put keys or tokens here.
 
-With manhwa switched on, the plugin's `manhwa` entry likewise wins over an external one. Switched off, an
-external `manhwa` entry is copied as is, like any other.
+With manhwa or Home switched on, the plugin's `manhwa` or `home` entry likewise wins over an external one.
+Switched off, an external entry of that name is copied as is, like any other.
 
 ## Manhwa api 2
 
@@ -204,6 +205,81 @@ both readers and every device agree. The plugin adds no progress route.
   (or `POST /UserPlayedItems/{chapterId}`, which stamps the current time).
 - **Mark unread:** `{ "Played": false, "PlaybackPositionTicks": 0 }`, or `DELETE /UserPlayedItems/{chapterId}`.
 - Do not report reading through `/Sessions/Playing…`: Jellyfin marks a book finished when such a session stops.
+
+## Home feed
+
+Home's **Continue** and **New for you** rows for the caller, merged on the server in the order the app merges them
+on the device, in one request each instead of six Jellyfin calls and the manhwa library. Recently added stays with
+the app. Routes are the capability's paths, resolved against the capabilities URL (`/adafin/v1/home/…`). Jellyfin's
+normal authentication (**401** without it); every query runs as the caller, so library access and parental rules
+are Jellyfin's own. Every route is **404** while the admin has Home switched off.
+
+### `GET home/continue` and `GET home/new`
+
+`Cache-Control: private, no-cache`. Both answer
+
+```json
+{
+  "entries": [
+    { "kind": "jellyfin", "item": { "Id": "…", "Name": "…", "UserData": { … }, … }, "nextUp": true,
+      "activityAt": "2026-12-03T21:14:05.000Z" },
+    { "kind": "jellyfin", "item": { … }, "play": { … }, "activityAt": "…", "newCount": 2, "newAt": "…" },
+    { "kind": "manhwa", "series": { "id": "4f0c…", "title": "A Series", "resume": { … }, … },
+      "activityAt": "…" }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `entries` | In display order, at most 20, one per title (a show, a film, a manhwa series). |
+| `item`, `play` | Jellyfin `BaseItemDto`s exactly as Jellyfin's own API serializes them, built for the caller with `UserData`, one image of each of Primary, Backdrop and Thumb, and the `DateCreated` and `PrimaryImageAspectRatio` fields. `item` is the card; `play` is what Resume starts (absent in Continue, where it is `item`). |
+| `nextUp` | `true` for an unstarted next episode (Jellyfin's Next Up). |
+| `series` | A series exactly as `GET manhwa/library` has it ([above](#get-manhwalibrary)). Only while manhwa is switched on. |
+| `activityAt` | The title's last activity: the item's last play; for a next up, the newest play of any episode of its show; for manhwa, `lastReadAt`. UTC, whole milliseconds. Absent when unknown. |
+| `newCount`, `newAt` | New for you: units new to the caller, and when the newest arrived. |
+
+**Continue:** movies and episodes in progress (Jellyfin's Resume, after the [Continue Watching
+rule](#continue-watching-rule) when it is on), Next Up (unstarted next episodes of shows watched in the last 90 days)
+and manhwa series with a chapter to resume, newest `activityAt` first; entries without one follow in Jellyfin's
+order. A show's episode in progress wins over its next up. Titles the caller hid (below) are left out before the
+limit.
+
+**New for you:** episodes of followed shows (watched, with a next up, or marked favourite) added after the show was
+last watched and within the last 30 days, one entry per show counting them; and manhwa series with `new` chapters.
+Titles watched or read most recently first; a followed show never watched follows, newest arrival first. The card
+is the show's new next up when it has one, else its newest arrival; `play` is the show's episode in progress, else
+its next up, else the card.
+
+The two feeds share one set of lookups for a moment (two seconds, dropped at once when the caller's user data
+changes), so asking both at the same time costs one set of queries.
+
+### `POST home/continue/hide`
+
+Takes a title out of Continue on every device until there is new activity on it. **204** when kept; **400** for a
+body that is not as below; **503** when the server's hide state could not be read at start.
+
+```json
+{ "titleKey": "jellyfin:4f0c…", "key": "jellyfin:continue:77d2…", "activityAt": "2026-12-03T21:14:05.000Z" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `titleKey` | `jellyfin:<id>` (the show's id for an episode, else the item's) or `manhwa:<seriesId>`. |
+| `key` | The card's own key (the unit shown), at most 200 characters. |
+| `activityAt` | The entry's `activityAt` when it was hidden. Optional. |
+
+A hide covers an entry of the same title while the entry's `activityAt` is no later than the hide's `activityAt`
+(else the time the server took the hide). An entry with no `activityAt` stays hidden while it shows the same unit.
+Hiding a title again replaces its hide. Each user keeps the newest 200.
+
+### `POST home/continue/unhide`
+
+Puts a hidden title back (an undo): `{ "titleKey": "…" }`. **204** whether or not it was hidden; **400** for a bad
+body.
+
+Hides are kept per user in Jellyfin's data folder, in `data/adafin/home-hides.json` (not in Jellyfin's user data,
+which has no per-title record of this kind).
 
 ## Continue Watching rule
 
