@@ -481,8 +481,22 @@
     }
 
     /**
-     * Keeps the button in the header, beside Jellyfin's own (before SyncPlay), as one of them: same element, classes
-     * and icon font. Checked with the address, a few times a second, so a header drawn again gets it back.
+     * Where the button goes: before Search in the header Jellyfin web shows. Its newer layout has an app bar (MUI)
+     * and keeps the classic header hidden; the classic layout shows only the classic one.
+     */
+    function headerSlot() {
+        const shown = (element) => element && element.getClientRects().length > 0 && element.getBoundingClientRect().width > 0;
+        const search = document.querySelector('header a[href="#/search"]');
+        if (shown(search)) return { parent: search.parentElement, before: search, look: search };
+        const right = document.querySelector('.skinHeader .headerRight');
+        if (shown(right)) return { parent: right, before: right.querySelector('.headerSearchButton'), look: null };
+        return null;
+    }
+
+    /**
+     * Keeps the button in the header, beside Jellyfin's own and as one of them: the app bar's button classes, or
+     * the classic header's, with the same icon font. Checked with the address, a few times a second, so a header
+     * drawn again gets it back.
      */
     function headerButton() {
         const user = signedIn() ? apiClient().getCurrentUserId() : null;
@@ -497,23 +511,29 @@
             }
         }
         const existing = document.getElementById(HEADER_ID);
-        const right = document.querySelector('.skinHeader .headerRight') || document.querySelector('.headerRight');
-        if (!headerShown || !right) {
-            if (existing) existing.remove();
+        const slot = headerShown ? headerSlot() : null;
+        if (!slot) {
+            if (existing && !headerShown) existing.remove();
             return;
         }
-        if (existing && existing.parentElement === right) return;
+        const kind = slot.look ? 'app' : 'classic';
+        if (existing && existing.parentElement === slot.parent && existing.dataset.header === kind) return;
         if (existing) existing.remove();
         const button = document.createElement('button');
         button.type = 'button';
         button.id = HEADER_ID;
-        button.setAttribute('is', 'paper-icon-button-light');
-        button.className = 'headerButton headerButtonRight paper-icon-button-light';
+        button.dataset.header = kind;
+        if (slot.look) {
+            button.className = slot.look.className;
+        } else {
+            button.setAttribute('is', 'paper-icon-button-light');
+            button.className = 'headerButton headerButtonRight paper-icon-button-light';
+        }
         button.title = 'Manhwa';
         button.setAttribute('aria-label', 'Manhwa');
         button.innerHTML = '<span class="material-icons menu_book" aria-hidden="true"></span>';
         button.addEventListener('click', () => openPage('#/', false));
-        right.insertBefore(button, right.querySelector('.headerSyncButton') || right.firstChild);
+        slot.parent.insertBefore(button, slot.before && slot.before.parentElement === slot.parent ? slot.before : null);
     }
 
     // Jellyfin web moves between views with history.pushState, which no event reports: the address is checked on

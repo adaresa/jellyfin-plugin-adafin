@@ -264,8 +264,8 @@ switched off, the page stays at its address and Jellyfin web is as shipped.
 - **Routes:** when Jellyfin web shows a library (`#/books?topParentId=`), a folder (`#/list?parentId=`) or an item
   (`#/details?id=`), the hook asks `web/locate/{id}` and, on a match, replaces that view with the page's.
 - **Header:** for a user who can see a hook library (their `UserViews`, each Books view asked of `web/locate/{id}`),
-  a **Manhwa** button (`menu_book`) among Jellyfin web's header buttons opens the page's library. Added again
-  whenever Jellyfin web redraws its header.
+  a **Manhwa** button (`menu_book`) before Search in the header Jellyfin web shows (its app bar, or the classic
+  header) opens the page's library. Added again whenever Jellyfin web redraws its header.
 - **Play:** it wraps Jellyfin web's `playbackManager.play`, found through webpack's chunk loader, so Read, Resume and
   Play on a matching chapter open the page's reader (play from the beginning opens at page 0).
 - **Apps:** in the official apps and installed web apps the page opens in a full-screen frame over Jellyfin web,
