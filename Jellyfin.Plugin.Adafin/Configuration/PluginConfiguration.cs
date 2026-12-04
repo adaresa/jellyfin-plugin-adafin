@@ -36,8 +36,14 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public int ManhwaRenderThreads { get; set; } = 2;
 
     /// <summary>
-    /// Comma-separated names of the Books libraries whose chapters Jellyfin web opens in the plugin's vertical-scroll
-    /// reader, while manhwa is on. Other libraries keep Jellyfin web's own reader. Empty switches the web reader off.
+    /// The hook in Jellyfin web: its manhwa libraries, chapters and Read buttons open the Adafin web manhwa page
+    /// (served while manhwa is on, whatever this says). Off leaves Jellyfin web exactly as Jellyfin ships it.
     /// </summary>
-    public string WebReaderLibraries { get; set; } = "Manhwa";
+    public bool WebHookEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Comma-separated names of the Books libraries the hook sends to the manhwa page. Other libraries keep Jellyfin
+    /// web's own views and reader. Empty switches the hook off.
+    /// </summary>
+    public string WebHookLibraries { get; set; } = "Manhwa";
 }

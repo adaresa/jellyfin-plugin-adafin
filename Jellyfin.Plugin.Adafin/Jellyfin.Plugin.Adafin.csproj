@@ -13,8 +13,9 @@
   <ItemGroup>
     <None Remove="Configuration\configPage.html" />
     <EmbeddedResource Include="Configuration\configPage.html" />
-    <None Remove="WebReader\reader.js" />
-    <EmbeddedResource Include="WebReader\reader.js" />
+    <!-- Adafin web: the manhwa page and Jellyfin web's hook, served by path below adafin/web/. -->
+    <None Remove="Web\Assets\**" />
+    <EmbeddedResource Include="Web\Assets\**" LogicalName="adafin-web/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Jellyfin.Plugin.Adafin.Tests" />

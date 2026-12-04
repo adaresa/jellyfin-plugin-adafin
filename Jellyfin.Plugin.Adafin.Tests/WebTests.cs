@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Reflection;
 using Jellyfin.Plugin.Adafin.Api;
-using Jellyfin.Plugin.Adafin.WebReader;
+using Jellyfin.Plugin.Adafin.Web;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -16,15 +16,16 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Jellyfin.Plugin.Adafin.Tests;
 
 /// <summary>
-/// The reader's script tag in Jellyfin web's page: the middleware over real HTTP, in front of a stand-in for
+/// The hook's script tag in Jellyfin web's page: the middleware over real HTTP, in front of a stand-in for
 /// Jellyfin's static files, and the pure pieces it is made of.
 /// </summary>
-public sealed class WebReaderTests : IAsyncLifetime
+public sealed class WebTests : IAsyncLifetime
 {
     private const string Page = "<!doctype html><html><head><title>Jellyfin</title><script defer src=\"main.js\"></script></head><body></body></html>";
     private const string PageTag = "\"page-1\"";
 
     private bool _manhwa = true;
+    private bool _hook = true;
     private string _libraries = "Manhwa";
     private readonly List<string> _seenEncodings = [];
     private WebApplication _app = null!;
@@ -35,9 +36,9 @@ public sealed class WebReaderTests : IAsyncLifetime
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddSingleton(new WebReaderSwitch(() => _manhwa, () => _libraries));
-        builder.Services.AddSingleton<ILogger<ReaderInjection>>(NullLogger<ReaderInjection>.Instance);
-        builder.Services.AddSingleton<IStartupFilter, ReaderInjection>();
+        builder.Services.AddSingleton(new WebSwitch(() => _manhwa, () => _hook, () => _libraries));
+        builder.Services.AddSingleton<ILogger<HookInjection>>(NullLogger<HookInjection>.Instance);
+        builder.Services.AddSingleton<IStartupFilter, HookInjection>();
         _app = builder.Build();
         // As Jellyfin serves its web client: a static page with validators that honours If-None-Match.
         _app.Use(async (context, next) =>
@@ -81,15 +82,15 @@ public sealed class WebReaderTests : IAsyncLifetime
         return (response, await response.Content.ReadAsStringAsync());
     }
 
-    private static string Tag(string source) => $"<script defer data-adafin-reader src=\"{source}?v={ReaderScript.Version}\"></script></head>";
+    private static string Tag(string source) => $"<script defer data-adafin-hook src=\"{source}?v={WebAssets.Hook.Version}\"></script></head>";
 
     [Fact]
     public async Task ThePageGetsTheTagWhereverItIsServed()
     {
         foreach (var (path, source) in new[]
                  {
-                     ("/web/", "../adafin/v1/web/reader.js"), ("/web/index.html", "../adafin/v1/web/reader.js"),
-                     ("/jellyfin/web/", "../adafin/v1/web/reader.js"), ("/jellyfin/web", "adafin/v1/web/reader.js"),
+                     ("/web/", "../adafin/web/hook.js"), ("/web/index.html", "../adafin/web/hook.js"),
+                     ("/jellyfin/web/", "../adafin/web/hook.js"), ("/jellyfin/web", "adafin/web/hook.js"),
                  })
         {
             var (response, body) = await Get(path);
@@ -114,7 +115,7 @@ public sealed class WebReaderTests : IAsyncLifetime
         using (response)
         {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Contains(ReaderScript.Marker, body, StringComparison.Ordinal);
+            Assert.Contains(HookInjection.Marker, body, StringComparison.Ordinal);
         }
     }
 
@@ -135,54 +136,65 @@ public sealed class WebReaderTests : IAsyncLifetime
             Assert.Equal(PageTag, page.Headers.ETag!.ToString());
         }
         _libraries = "Manhwa";
+        _hook = false;
+        var (hookOff, hookOffBody) = await Get("/web/");
+        using (hookOff) Assert.Equal(Page, hookOffBody);
+        _hook = true;
         _manhwa = false;
         var (off, offBody) = await Get("/web/", PageTag);
         using (off) Assert.Equal(HttpStatusCode.NotModified, off.StatusCode);
         Assert.Empty(offBody);
         // Untouched requests reach Jellyfin as the browser sent them.
-        Assert.Equal(["gzip, br", "gzip, br", "gzip, br"], _seenEncodings);
+        Assert.Equal(["gzip, br", "gzip, br", "gzip, br", "gzip, br"], _seenEncodings);
     }
 
     [Fact]
     public void TheTagGoesInOnceBeforeTheHeadEnd()
     {
-        var once = ReaderScript.Inject(Page, "x.js");
-        Assert.Equal(Page.Replace("</head>", "<script defer data-adafin-reader src=\"x.js\"></script></head>", StringComparison.Ordinal), once);
-        Assert.Null(ReaderScript.Inject(once!, "x.js"));
-        Assert.Null(ReaderScript.Inject("<html><body></body></html>", "x.js"));
-        Assert.True(ReaderInjection.IsIndex("/web"));
-        Assert.True(ReaderInjection.IsIndex("/base/WEB/index.html"));
-        Assert.False(ReaderInjection.IsIndex("/web/main.js"));
-        Assert.False(ReaderInjection.IsIndex("/webhook"));
+        var once = HookInjection.Inject(Page, "x.js");
+        Assert.Equal(Page.Replace("</head>", "<script defer data-adafin-hook src=\"x.js\"></script></head>", StringComparison.Ordinal), once);
+        Assert.Null(HookInjection.Inject(once!, "x.js"));
+        Assert.Null(HookInjection.Inject("<html><body></body></html>", "x.js"));
+        Assert.True(HookInjection.IsIndex("/web"));
+        Assert.True(HookInjection.IsIndex("/base/WEB/index.html"));
+        Assert.False(HookInjection.IsIndex("/web/main.js"));
+        Assert.False(HookInjection.IsIndex("/webhook"));
     }
 
     [Fact]
-    public void TheScriptIsEmbeddedAndVersionedByItsContent()
+    public void TheFilesAreEmbeddedAndVersionedByTheirContent()
     {
-        Assert.Contains("playbackManager", System.Text.Encoding.UTF8.GetString(ReaderScript.Content), StringComparison.Ordinal);
-        Assert.Matches("^[0-9a-f]{16}$", ReaderScript.Version);
+        Assert.Equal(["hook.js", "manhwa/api.js", "manhwa/app.css", "manhwa/app.js", "manhwa/index.html", "manhwa/reader.js", "manhwa/ui.js", "manhwa/views.js"],
+            WebAssets.Paths.Order(StringComparer.Ordinal));
+        Assert.Contains("playbackManager", System.Text.Encoding.UTF8.GetString(WebAssets.Hook.Content), StringComparison.Ordinal);
+        Assert.Contains("<script type=\"module\" src=\"app.js\">", System.Text.Encoding.UTF8.GetString(WebAssets.Find("manhwa/index.html")!.Content), StringComparison.Ordinal);
+        Assert.All(WebAssets.Paths, path => Assert.Matches("^[0-9a-f]{16}$", WebAssets.Find(path)!.Version));
+        Assert.Equal("text/javascript; charset=utf-8", WebAssets.Find("manhwa/app.js")!.ContentType);
+        Assert.Equal("text/css; charset=utf-8", WebAssets.Find("manhwa/app.css")!.ContentType);
     }
 
     [Fact]
     public void LibrariesAreNamedCommaSeparatedAndCaseIgnored()
     {
-        Assert.Equal(["Manhwa", "Webtoons"], WebReaderSwitch.Libraries(" Manhwa, ,Webtoons ,manhwa").Order(StringComparer.Ordinal));
-        Assert.Empty(WebReaderSwitch.Libraries(null));
-        var on = new WebReaderSwitch(() => true, () => "Manhwa");
-        Assert.True(on.Enabled);
+        Assert.Equal(["Manhwa", "Webtoons"], WebSwitch.Libraries(" Manhwa, ,Webtoons ,manhwa").Order(StringComparer.Ordinal));
+        Assert.Empty(WebSwitch.Libraries(null));
+        var on = new WebSwitch(() => true, () => true, () => "Manhwa");
+        Assert.True(on.PageEnabled && on.HookEnabled);
         Assert.True(on.Covers([null, "manhwa "]));
         Assert.False(on.Covers(["Comics"]));
-        Assert.False(new WebReaderSwitch(() => false, () => "Manhwa").Covers(["Manhwa"]));
-        Assert.False(new WebReaderSwitch(() => false, () => "Manhwa").Enabled);
-        Assert.False(new WebReaderSwitch(() => true, () => ", ").Enabled);
+        // Manhwa off: neither. Hook off or no library: the page stays, the hook goes.
+        var manhwaOff = new WebSwitch(() => false, () => true, () => "Manhwa");
+        Assert.False(manhwaOff.PageEnabled || manhwaOff.HookEnabled || manhwaOff.Covers(["Manhwa"]));
+        foreach (var hookOff in new[] { new WebSwitch(() => true, () => false, () => "Manhwa"), new WebSwitch(() => true, () => true, () => ", ") })
+            Assert.True(hookOff.PageEnabled && !hookOff.HookEnabled && !hookOff.Covers(["Manhwa"]));
     }
 
     [Fact]
-    public void OnlyTheScriptIsAnonymous()
+    public void OnlyTheStaticFilesAreAnonymous()
     {
-        var anonymous = typeof(WebReaderController).GetMethods()
+        var anonymous = typeof(WebController).GetMethods()
             .Where(method => method.GetCustomAttribute<AllowAnonymousAttribute>() is not null).Select(method => method.Name);
-        Assert.Equal([nameof(WebReaderController.GetScript)], anonymous);
-        Assert.NotNull(typeof(WebReaderController).GetMethod(nameof(WebReaderController.Open))!.GetCustomAttribute<AuthorizeAttribute>());
+        Assert.Equal([nameof(WebController.GetPage), nameof(WebController.GetPageFile), nameof(WebController.GetHook)], anonymous);
+        Assert.NotNull(typeof(WebController).GetMethod(nameof(WebController.Locate))!.GetCustomAttribute<AuthorizeAttribute>());
     }
 }

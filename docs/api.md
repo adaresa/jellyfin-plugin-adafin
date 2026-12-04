@@ -206,33 +206,61 @@ both readers and every device agree. The plugin adds no progress route.
 - **Mark unread:** `{ "Played": false, "PlaybackPositionTicks": 0 }`, or `DELETE /UserPlayedItems/{chapterId}`.
 - Do not report reading through `/Sessions/Playing…`: Jellyfin marks a book finished when such a session stops.
 
-### `GET manhwa/reader/{id}`
+### `GET web/locate/{id}`
 
-For the web reader: whether an item opens in it, and what it needs to start. `{id}` is a chapter, or a series
-folder (which opens at its `resume` chapter, else its first). `Cache-Control: private, no-cache`.
+For the hook in Jellyfin web ([below](#adafin-web)): where an item opens on the manhwa page. `{id}` is a chapter,
+a series folder, any folder above them, or the library itself. `Cache-Control: private, no-cache`.
 
 ```json
-{ "chapterId": "77d2…", "series": { "id": "4f0c…", "title": "A Series", "chapters": [ … ] } }
+{ "view": "chapter", "seriesId": "4f0c…", "chapterId": "77d2…" }
 ```
 
-`series` is the same document as `manhwa/series/{id}`. **404** unless the item is in one of the admin's web reader
-libraries (by library name, case ignored) and the caller can see it, and while the web reader or manhwa is off.
+| `view` | Opens |
+| --- | --- |
+| `chapter` | The reader at that chapter, with its `seriesId` and `chapterId`. |
+| `series` | The series page; `seriesId` is the folder. |
+| `library` | The library view (the library itself, or a folder that holds series). |
 
-## Web reader
+**404** unless the item is in one of the admin's hook libraries (by library name, case ignored) and the caller can
+see it, and while the hook or manhwa is off. **401** without a signed-in user.
 
-Chapters in the admin's **web reader libraries** open in a vertical-scroll reader inside Jellyfin web instead of
-its own book reader. Switched on with manhwa and at least one library named; empty turns it off.
+## Adafin web
 
-- **Page:** a GET of Jellyfin web's page (`…/web`, `…/web/`, `…/web/index.html`, below any base URL) gets
-  `<script defer data-adafin-reader src="../adafin/v1/web/reader.js?v=…">` before `</head>`, from middleware ahead
-  of Jellyfin's own. The page is then `Cache-Control: no-cache` without validators; anything else is left as
-  Jellyfin serves it.
-- **`GET /adafin/v1/web/reader.js`:** the script, **anonymous** (it holds no data), `Cache-Control: no-cache` with
-  an `ETag` of its content. **404** while the web reader is off.
-- **Hook:** the script wraps Jellyfin web's `playbackManager.play`, found through webpack's chunk loader. For a
-  book or folder it asks `manhwa/reader/{id}`; on **404** or any failure Jellyfin web goes on as before.
-- **Data and progress:** the manhwa routes above with the signed-in user's token, and progress as
-  [above](#progress): the page while reading (debounced, and when the page is hidden), `Played` at the end.
+A manhwa page for browsers, served by the plugin at **`/adafin/web/manhwa/`** (below any base path; outside
+`/adafin/v1/`, as it is a page and not a route of this contract). It reads the same api 2 documents as the app: a
+library (Continue reading and every series), a series (where to resume and its chapters) and a vertical-scroll
+reader. Switched on with manhwa.
+
+- **Files:** `GET /adafin/web/manhwa/` and the files beside it (`app.js`, `app.css`, …) are **anonymous** (they
+  hold no data), `Cache-Control: no-cache` with an `ETag` of their content. `/adafin/web/manhwa` redirects to the
+  trailing slash. The page may only be framed by its own origin (`frame-ancestors 'self'`).
+- **Views:** hash routes, so Back, reloads and links work under any base path: `#/` (library),
+  `#/series/{seriesId}`, `#/series/{seriesId}/chapter/{chapterId}` (`?page={n}`, 0-based, opens at that page; without
+  it, at the saved page).
+- **Sign-in:** the page shares Jellyfin web's origin and reads the session Jellyfin web keeps in the browser
+  (`localStorage.jellyfin_credentials`, the server matched by `System/Info/Public`). Data calls send that token.
+  With no session, or on **401**, it opens Jellyfin web's sign-in and returns to the same view after it.
+- **Progress:** as [above](#progress): the page while reading (debounced, and when the page is hidden), `Played` at
+  the end of a chapter.
+
+### The hook
+
+A thin script in Jellyfin web sends the admin's **hook libraries** to the page. It is separate from the page:
+switched off, the page stays at its address and Jellyfin web is as shipped.
+
+- **Page:** a GET of Jellyfin web's page (`…/web`, `…/web/`, `…/web/index.html`, below any base path) gets
+  `<script defer data-adafin-hook src="../adafin/web/hook.js?v=…">` before `</head>`, from middleware ahead of
+  Jellyfin's own. The page is then `Cache-Control: no-cache` without validators; anything else is left as Jellyfin
+  serves it.
+- **`GET /adafin/web/hook.js`:** **anonymous**, `no-cache` with an `ETag`. **404** while the hook is off.
+- **Routes:** when Jellyfin web shows a library (`#/books?topParentId=`), a folder (`#/list?parentId=`) or an item
+  (`#/details?id=`), the hook asks `web/locate/{id}` and, on a match, replaces that view with the page's.
+- **Play:** it wraps Jellyfin web's `playbackManager.play`, found through webpack's chunk loader, so Read, Resume and
+  Play on a matching chapter open the page's reader (play from the beginning opens at page 0).
+- **Apps:** in the official apps and installed web apps the page opens in a full-screen frame over Jellyfin web,
+  with a history entry so Back closes it.
+- On **404** or any failure, Jellyfin web goes on as before. "Open in Jellyfin" on the page sends a chapter back to
+  Jellyfin web's own reader for that tab.
 
 ## Home feed
 
