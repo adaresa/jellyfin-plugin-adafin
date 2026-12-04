@@ -1,4 +1,6 @@
 using Jellyfin.Plugin.Adafin.ContinueWatching;
+using Jellyfin.Plugin.Adafin.Manhwa;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Events.Session;
@@ -7,6 +9,7 @@ using MediaBrowser.Controller.Plugins;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Adafin;
 
@@ -24,5 +27,21 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<IEventConsumer<SessionEndedEventArgs>>(provider => provider.GetRequiredService<PlaybackTracker>());
         services.AddSingleton<ResumeFilter>();
         services.Configure<MvcOptions>(options => options.Filters.AddService<ResumeFilter>(int.MinValue));
+
+        // Manhwa is wired the same way: routes and the watcher read the switch per call.
+        services.AddSingleton(new ManhwaSwitch(
+            () => Plugin.CurrentConfiguration.ManhwaEnabled,
+            () => Plugin.CurrentConfiguration.ManhwaPreRender));
+        services.AddSingleton(provider => new TileCache(
+            Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath, "adafin", "manhwa-tiles"),
+            () => Math.Max(1L, Plugin.CurrentConfiguration.ManhwaCacheSizeGb) * 1024 * 1024 * 1024,
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<TileCache>>()));
+        services.AddSingleton(provider => new TileService(
+            provider.GetRequiredService<TileCache>(),
+            Plugin.CurrentConfiguration.ManhwaRenderThreads,
+            provider.GetRequiredService<ILogger<TileService>>()));
+        services.AddSingleton<ManhwaCatalog>();
+        services.AddHostedService<ManhwaWatcher>();
     }
 }

@@ -19,4 +19,16 @@ public sealed class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>Keep new movies and episodes out of Continue Watching until three minutes of real playback.</summary>
     public bool ContinueWatchingEnabled { get; set; }
+
+    /// <summary>Serve manhwa api 2 from Books libraries and advertise it. Off, its routes answer 404.</summary>
+    public bool ManhwaEnabled { get; set; }
+
+    /// <summary>Render a chapter's tiles in the background when it is added, while the cache has room.</summary>
+    public bool ManhwaPreRender { get; set; } = true;
+
+    /// <summary>The size bound of the tile cache, in GiB. Chapters read least recently are removed first.</summary>
+    public int ManhwaCacheSizeGb { get; set; } = 10;
+
+    /// <summary>Pages rendered at the same time. Read at start.</summary>
+    public int ManhwaRenderThreads { get; set; } = 2;
 }

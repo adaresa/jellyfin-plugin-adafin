@@ -87,6 +87,48 @@ public sealed class CapabilitiesTests
         Assert.Empty(Features(new PluginConfiguration { ExternalFeatures = value }));
 
     [Fact]
+    public void ManhwaIsOffByDefaultAndAnExternalEntryPassesThrough()
+    {
+        Assert.Null(Features(new PluginConfiguration())["manhwa"]);
+        var features = Features(new PluginConfiguration { ExternalFeatures = """{ "manhwa": { "api": 1, "library": "/lib" } }""" });
+        Assert.Equal("""{"api":1,"library":"/lib"}""", features["manhwa"]!.ToJsonString());
+    }
+
+    [Fact]
+    public void SwitchedOnManhwaIsApiTwoRelativeToTheDocument()
+    {
+        var features = Features(new PluginConfiguration { ManhwaEnabled = true });
+        Assert.Equal("""{"api":2,"base":"manhwa"}""", features["manhwa"]!.ToJsonString());
+    }
+
+    [Fact]
+    public void AnOlderExternalManhwaStaysForOlderAppsWithApiTwoBesideIt()
+    {
+        var features = Features(new PluginConfiguration
+        {
+            ManhwaEnabled = true,
+            ExternalFeatures = """
+                { "manhwa": { "api": 1, "library": "/lib", "offline": true,
+                              "also": [ { "api": 2, "base": "/elsewhere" }, { "api": 3, "base": "/future" }, 7 ] } }
+                """,
+        });
+        var manhwa = features["manhwa"]!.AsObject();
+        Assert.Equal(1, (int)manhwa["api"]!);
+        Assert.Equal("/lib", (string)manhwa["library"]!);
+        Assert.Equal("""[{"api":3,"base":"/future"},{"api":2,"base":"manhwa"}]""", manhwa["also"]!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData("""{ "manhwa": { "api": 2, "base": "/other" } }""")]
+    [InlineData("""{ "manhwa": { "base": "/no-api" } }""")]
+    [InlineData("""{ "manhwa": { "api": "1" } }""")]
+    public void AnExternalManhwaAtTheSameApiOrWithoutOneIsReplaced(string external)
+    {
+        var features = Features(new PluginConfiguration { ManhwaEnabled = true, ExternalFeatures = external });
+        Assert.Equal("""{"api":2,"base":"manhwa"}""", features["manhwa"]!.ToJsonString());
+    }
+
+    [Fact]
     public void TheRouteIsAnAnonymousGet()
     {
         var action = typeof(CapabilitiesController).GetMethod(nameof(CapabilitiesController.GetCapabilities))!;

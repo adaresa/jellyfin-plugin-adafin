@@ -26,6 +26,7 @@ carries user data, credentials or anything secret.
 | `plugin.name`, `plugin.version` | This plugin and its four-part version. |
 | `features` | One object per feature, keyed by name. Empty when nothing is offered. |
 | `features.seerr.url` | The admin's Seerr URL: absolute `http` or `https`, no credentials, query or fragment, no trailing slash. Absent when not set or not valid. |
+| `features.manhwa` | Manhwa api 2 ([below](#manhwa-api-2)) when the admin has switched it on: `{ "api": 2, "base": "manhwa" }`. |
 | any other `features.*` | **External features**, set by the admin as a JSON object (below). |
 
 **404** when the admin has switched capabilities off, or on a server without this plugin. Clients treat 404 as
@@ -36,6 +37,9 @@ carries user data, credentials or anything secret.
 - Ignore unknown fields and unknown features.
 - Each feature that has an `api` number is versioned on its own. A client hides a feature whose `api` is newer than
   it speaks.
+- A feature may list other versions of itself in `also`: an array of complete entries, each with its own `api`. A
+  client uses the highest `api` it speaks among the entry and its `also` entries. Older clients read only the
+  outer entry, so a server can keep serving them while it offers a newer API.
 - Paths inside features are URI references, resolved against the document's own URL (RFC 3986). An absolute path
   such as `/x` is therefore on the server's origin.
 - Treat a network failure or a 5xx as transient and keep the last answer.
@@ -52,6 +56,156 @@ example:
 Each entry is copied into `features` as is. Entries that are not objects are dropped, and text that is not such
 an object is ignored whole. A feature this plugin serves itself (today `seerr`) wins over an external entry of the
 same name. The document is public: never put keys or tokens here.
+
+`manhwa` is combined instead, so a server can move from an outside manhwa service to the plugin without leaving
+older apps behind. With manhwa switched on:
+
+- An external `manhwa` entry whose `api` is a whole number other than 2 stays the outer entry, and the plugin's
+  api 2 entry is added to its `also` (replacing any api 2 entry listed there):
+
+  ```json
+  "manhwa": { "api": 1, "library": "…", "also": [ { "api": 2, "base": "manhwa" } ] }
+  ```
+
+- Otherwise (no external entry, one at api 2, or one without a whole-number `api`) the plugin's entry replaces it.
+
+Switched off, an external `manhwa` entry is copied as is, like any other.
+
+## Manhwa api 2
+
+Comics and manhwa from Jellyfin **Books** libraries: one folder per series, one CBZ per chapter. A CBZ directly in
+a library folder, or alone in its own folder, is a series of one. `ComicInfo.xml` is optional; Jellyfin reads it.
+Other book formats are left out.
+
+Routes are under `/adafin/v1/manhwa/` (the capability's `base`, resolved against the capabilities URL). They
+need Jellyfin's normal authentication (an `Authorization: MediaBrowser … Token="…"` header, as for any Jellyfin
+call); **401** without it. Everything is per caller: a series or chapter in a library the caller cannot open, or
+hidden by their parental rules, is **404**, the same as one that does not exist. Every route is **404** while the
+admin has manhwa switched off.
+
+Ids are Jellyfin item ids (32 hex digits) and work with Jellyfin's own routes. Times are UTC ISO 8601. Fields
+with no value are left out. Clients ignore fields they do not know.
+
+### `GET manhwa/library`
+
+Every series the caller can see, sorted by title. `Cache-Control: private, no-cache`.
+
+```json
+{
+  "series": [
+    {
+      "id": "4f0c…",
+      "title": "A Series",
+      "cover": { "itemId": "9a1e…", "tag": "c2b5…" },
+      "description": "…",
+      "genres": ["Action"],
+      "chapters": 120,
+      "read": 41,
+      "addedAt": "2026-12-01T09:00:00Z",
+      "lastReadAt": "2026-12-03T21:14:05Z",
+      "new": ["120"],
+      "newAt": "2026-12-01T09:00:00Z",
+      "resume": { "chapterId": "77d2…", "number": "42", "page": 3 }
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `title`, `description`, `genres` | The series folder's own (editable in Jellyfin's metadata editor); without them, the first chapter's overview and every chapter's genres. |
+| `cover` | A Jellyfin image: `GET /Items/{itemId}/Images/Primary?tag={tag}` with Jellyfin's usual sizing parameters. The folder's image, else the first chapter's (Jellyfin takes a CBZ's first page). Absent when there is none. |
+| `chapters`, `read` | Chapter count, and how many the caller has finished. |
+| `addedAt` | When the newest chapter was added. |
+| `lastReadAt` | The latest `LastPlayedDate` among the chapters. Absent when never read. |
+| `new`, `newAt` | Unread chapters added after `lastReadAt` (their numbers, or titles when unnumbered), and when the newest of them arrived. Empty, and `newAt` absent, for a series never read. |
+| `resume` | Where to continue (below). Absent when every chapter is read. |
+
+**Resume:** the chapter read last, at its saved page, if it is unfinished. After a finished chapter, the next
+unread chapter after it, else the first unread one; for a series never started, the first chapter. A chapter
+counts as started once it has a `LastPlayedDate`, a position or is finished.
+
+### `GET manhwa/series/{id}`
+
+One series with its chapters in reading order. `{id}` is a series `id` from the library. **404** for a chapter id
+of a chapter in a folder.
+
+```json
+{
+  "id": "4f0c…", "title": "A Series", "cover": { "itemId": "…", "tag": "…" },
+  "description": "…", "genres": ["Action"], "author": "A Writer",
+  "resume": { "chapterId": "77d2…", "number": "42", "page": 3 },
+  "chapters": [
+    { "id": "77d2…", "number": "42", "title": "Chapter 42", "addedAt": "…", "read": false, "page": 3, "lastReadAt": "…" }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `author` | The folder's authors and writers in Jellyfin, else the first chapter's (ComicInfo `Writer`). Empty when none. |
+| `chapters[].number` | The chapter number as text ("53.5"): from the file name (`Chapter 0053.5`, `c12`, `#7`, or a name that is only a number), else ComicInfo's whole-number `Number`, else the title. Absent when there is none. Chapters sort by number; unnumbered ones last, by file name. |
+| `chapters[].title` | Jellyfin's name for it (ComicInfo `Title`, or the file name). |
+| `chapters[].read` | Finished by the caller (Jellyfin's `Played`). |
+| `chapters[].page` | The saved page, 0-based; 0 when finished or not started. |
+
+### `GET manhwa/chapters/{id}/pages`
+
+The chapter's tiles in reading order, with sizes, so a reader can lay out the whole chapter before fetching any
+image. Reading the file's size and date is the only file access when the tiles are cached; otherwise the page
+headers are read once. `Cache-Control: private, no-cache`.
+
+```json
+{
+  "id": "77d2…",
+  "version": "3f9a0c1d2e4b5a69",
+  "pages": 12,
+  "tiles": [
+    { "page": 0, "width": 720, "height": 1500 },
+    { "page": 0, "width": 720, "height": 1500 },
+    { "page": 1, "width": 720, "height": 900 }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Changes when the chapter's file is replaced (or the tile rules change). Put it in tile URLs. |
+| `pages` | Source pages (images in the CBZ, ordered by file name, as Jellyfin's web reader orders them). |
+| `tiles[n].page` | The 0-based source page tile `n` was cut from. |
+| `tiles[n].width`, `height` | The tile's JPEG size in pixels. Stack tiles at full width, without gaps: they join seamlessly. |
+
+**Tiles:** a page wider than 1,080 px is scaled to 1,080; narrower pages are never scaled up. A page is then cut
+into the fewest tiles no taller than 20⁄9 of its width (1,600 px for a 720-wide strip), of near-equal height (they
+differ by at most a pixel). A page that fits is one tile. Transparent areas are white.
+
+**422** `{ "error": "chapter_unreadable" }` when the file is not a readable CBZ of images.
+
+### `GET manhwa/chapters/{id}/tiles/{n}?v={version}`
+
+Tile `n` (0-based) as `image/jpeg`, quality 80. Tiles are cut when a chapter is added (in the background) or on
+first request, and kept on the server's disk.
+
+- With `v` equal to the chapter's version: `Cache-Control: private, max-age=31536000, immutable`. Without `v`:
+  `private, no-cache`. Both carry a strong `ETag` and answer `If-None-Match` with **304**. No range requests.
+- **404** when `n` is out of range, or when `v` names a version the server no longer has (the chapter was
+  replaced): fetch `pages` again.
+
+### Progress
+
+Reading progress is Jellyfin's own user data on the chapter item, the same as Jellyfin's web reader keeps it, so
+both readers and every device agree. The plugin adds no progress route.
+
+- **Unit:** `PlaybackPositionTicks = page × 10000`, where `page` is the 0-based source page. A tile's page is its
+  `tiles[n].page`; to open at a saved page, scroll to its first tile (the first `n` whose `page` matches).
+- **While reading:** `POST /UserItems/{chapterId}/UserData` with
+  `{ "PlaybackPositionTicks": 30000, "LastPlayedDate": "2026-12-03T21:14:05Z" }`. Send the time the page was read,
+  so a read made offline and sent later keeps its place. Leave `Played` out, so re-reading a finished chapter keeps
+  it finished.
+- **Chapter finished:** the same call with `{ "Played": true, "PlaybackPositionTicks": 0, "LastPlayedDate": "…" }`
+  (or `POST /UserPlayedItems/{chapterId}`, which stamps the current time).
+- **Mark unread:** `{ "Played": false, "PlaybackPositionTicks": 0 }`, or `DELETE /UserPlayedItems/{chapterId}`.
+- Do not report reading through `/Sessions/Playing…`: Jellyfin marks a book finished when such a session stops.
 
 ## Continue Watching rule
 

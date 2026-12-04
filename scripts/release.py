@@ -23,7 +23,7 @@ MANIFEST = ROOT / "manifest.json"
 REPOSITORY = "https://github.com/adaresa/jellyfin-plugin-adafin"
 GUID = "07f9d51f-020f-4b90-84b3-8e575fec0bea"
 NAME = "Adafin"
-DESCRIPTION = "Server features for the Adafin app: a capability document and an opt-in Continue Watching rule."
+DESCRIPTION = "Server features for the Adafin app: a capability document, opt-in manhwa from Books libraries and an opt-in Continue Watching rule."
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
 
 

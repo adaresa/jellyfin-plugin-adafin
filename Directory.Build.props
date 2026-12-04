@@ -8,6 +8,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <JellyfinVersion>12.0.0</JellyfinVersion>
     <JellyfinAbi>12.0.0.0</JellyfinAbi>
+    <!-- The SkiaSharp that Jellyfin 12.0 ships (its Directory.Packages.props). -->
+    <SkiaSharpVersion>3.119.4</SkiaSharpVersion>
     <Version>0.0.0.0</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
