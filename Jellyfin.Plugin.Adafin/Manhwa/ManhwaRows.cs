@@ -9,8 +9,8 @@ using MediaBrowser.Model.Dto;
 namespace Jellyfin.Plugin.Adafin.Manhwa;
 
 /// <summary>
-/// Manhwa in Jellyfin's own home rows, as shows are: Continue Reading keeps the chapter read last of each series, and
-/// Recently Added in a manhwa library lists series rather than chapters. For the libraries the manhwa page opens
+/// Manhwa in Jellyfin's own home rows, as shows are: Continue Reading shows each series once, at the chapter the manhwa
+/// page continues it from (the one read last, or the next after a finished one), and Recently Added in a manhwa library lists series rather than chapters. For the libraries the manhwa page opens
 /// (<see cref="WebSwitch"/>'s names) and only while the setting is on; everything else is Jellyfin's as it is.
 /// </summary>
 public interface IManhwaRows

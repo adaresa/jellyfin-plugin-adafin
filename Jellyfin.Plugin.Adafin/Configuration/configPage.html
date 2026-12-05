@@ -64,7 +64,7 @@
               <div class="fieldDescription checkboxFieldDescription">Cuts a chapter's tiles when it is added, while the cache has room. Other chapters are cut on first read.</div>
             </div>
             <div class="inputContainer">
-              <label class="inputLabel inputLabelUnfocused" for="ManhwaCacheSizeGb">Tile cache size (GB)</label>
+              <label class="inputLabel inputLabelUnfocused" for="ManhwaCacheSizeGb">Tile cache size (GiB)</label>
               <input id="ManhwaCacheSizeGb" type="number" is="emby-input" min="1" step="1" />
               <div class="fieldDescription">Kept in Jellyfin's data folder. Chapters read least recently are removed first.</div>
             </div>
@@ -87,14 +87,14 @@
             <div class="inputContainer">
               <label class="inputLabel inputLabelUnfocused" for="WebHookLibraries">Libraries opened on the manhwa page</label>
               <input id="WebHookLibraries" type="text" is="emby-input" placeholder="Manhwa" />
-              <div class="fieldDescription">Books libraries, by name and comma-separated. Other libraries keep Jellyfin web's own views and reader.</div>
+              <div class="fieldDescription">Books libraries, by name and comma-separated. Other libraries keep Jellyfin web's own views and reader. Empty turns off both the hook and showing manhwa by series in the home rows.</div>
             </div>
             <div class="checkboxContainer checkboxContainer-withDescription">
               <label class="emby-checkbox-label">
                 <input id="ManhwaRowsGrouped" type="checkbox" is="emby-checkbox" />
                 <span>Show manhwa by series in Jellyfin's home rows</span>
               </label>
-              <div class="fieldDescription checkboxFieldDescription">For the libraries above, in every Jellyfin client: Continue Reading shows only the chapter read last of each series, and Recently Added shows series instead of chapters, as for shows. Other libraries are untouched.</div>
+              <div class="fieldDescription checkboxFieldDescription">For the libraries above, in every Jellyfin client: Continue Reading shows each series once, at the chapter the manhwa page continues it from (the one read last, or the next after a finished one), and Recently Added shows series instead of chapters, as for shows. Other libraries are untouched.</div>
             </div>
           </div>
           <div class="verticalSection">

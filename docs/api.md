@@ -52,8 +52,9 @@ example:
 ```
 
 Each entry is copied into `features` as is. Entries that are not objects are dropped, and text that is not such
-an object is ignored whole. A feature this plugin serves itself (today `seerr`) wins over an external entry of the
-same name. The document is public: never put keys or tokens here.
+an object, or that repeats a name at any depth, is ignored whole. A feature this plugin serves itself (today
+`seerr`) is never taken from here: an external entry of that name is always dropped, even while the plugin's own
+Seerr URL is unset. The document is public: never put keys or tokens here.
 
 With manhwa or Home switched on, the plugin's `manhwa` or `home` entry likewise wins over an external one.
 Switched off, an external entry of that name is copied as is, like any other.
@@ -176,7 +177,8 @@ server's limits, checked from image headers before anything is decoded:
 
 - a page over 24 megapixels (a JPEG that large is decoded at a smaller scale instead, if one fits);
 - a page cut into more than 64 tiles (a strip taller than about 64 phone screens);
-- a chapter of more than 4,096 tiles.
+- a chapter of more than 4,096 tiles;
+- a page file over 64 MiB.
 
 ### `GET manhwa/chapters/{id}/tiles/{n}?v={version}`
 
@@ -261,8 +263,9 @@ switched off, the page stays at its address and Jellyfin web is as shipped.
 
 - **Page:** a GET of Jellyfin web's page (`…/web`, `…/web/`, `…/web/index.html`, below any base path) gets
   `<script defer data-adafin-hook src="../adafin/web/hook.js?v=…">` before `</head>`, from middleware ahead of
-  Jellyfin's own. The page is then `Cache-Control: no-cache` without validators; anything else is left as Jellyfin
-  serves it.
+  Jellyfin's own. The URL is relative to the page, so it holds below a base path or behind a proxy that strips a
+  prefix: `adafin/web/hook.js?v=…` for `…/web`, `../adafin/web/hook.js?v=…` for the other two. The page is then
+  `Cache-Control: no-cache` without validators; anything else is left as Jellyfin serves it.
 - **`GET /adafin/web/hook.js`:** **anonymous**, `no-cache` with an `ETag`. **404** while the hook is off.
 - **Routes:** when Jellyfin web shows a library (`#/books?topParentId=`), a folder (`#/list?parentId=`) or an item
   (`#/details?id=`), the hook asks `web/locate/{id}` and, on a match, replaces that view with the page's.
@@ -357,6 +360,8 @@ Hiding a title again replaces its hide. Each user keeps the newest 200.
 
 Puts a hidden title back (an undo): `{ "titleKey": "…" }`. **204** whether or not it was hidden; **400** for a bad
 body.
+
+For both, a body over 4 KiB (4,096 bytes) gets **400**.
 
 Hides are kept per user in Jellyfin's data folder, in `data/adafin/home-hides.json` (not in Jellyfin's user data,
 which has no per-title record of this kind).

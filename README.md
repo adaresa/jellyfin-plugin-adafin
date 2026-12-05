@@ -60,7 +60,7 @@ progress is Jellyfin's user data, shared with Jellyfin's web reader.
 - Pages are served as JPEG tiles about one phone screen tall (720 × 1,600 for a typical strip), so the first page
   appears after a few hundred kilobytes instead of a whole multi-megabyte strip.
 - Tiles are cut in the background when a chapter is added, while the cache has room, and otherwise on first read.
-  They live in `data/adafin/manhwa-tiles`; the size bound (10 GB by default) removes the chapters read least
+  They live in `data/adafin/manhwa-tiles`; the size bound (10 GiB by default) removes the chapters read least
   recently first. A replaced chapter file gets new tiles.
 - Cutting uses Jellyfin's own image library, a few pages at a time (two by default, at most four), one page in
   memory each: about 40 MB for a typical strip, at most about 270 MB for the largest page allowed. Pages beyond
@@ -113,5 +113,5 @@ Jellyfin supplies it at runtime.
 ## Release
 
 Run the **Release** workflow from `main` with a four-part version such as `1.0.0.0`. It tests, builds the zip,
-tags and publishes a GitHub release, checks the served file against the build, then commits the new entry
+tags and publishes a GitHub release, takes the MD5 of the zip the release serves, then commits the new entry
 (URL, MD5, `targetAbi`) to `manifest.json` on `main`. Servers pick it up at their next catalog check.
