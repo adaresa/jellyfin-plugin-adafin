@@ -68,24 +68,26 @@ def package(version, output):
 def manifest(version, artifact, url):
     repositories = json.loads(MANIFEST.read_text(encoding="utf-8"))
     plugin = next(entry for entry in repositories if entry["guid"] == GUID)
+    # The catalog's text follows meta.json's, so neither drifts from DESCRIPTION.
+    plugin["description"] = plugin["overview"] = DESCRIPTION
     abi = target_abi()
     checksum = md5(artifact)
     if any(v["version"] == version and v["targetAbi"] == abi and v["checksum"] == checksum for v in plugin["versions"]):
         print(f"manifest: {version} is already listed")
-        return
-    entry = {
-        "version": version,
-        "changelog": f"See {REPOSITORY}/releases/tag/{version}",
-        "targetAbi": abi,
-        "sourceUrl": url,
-        "checksum": checksum,
-        "timestamp": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    }
-    # A rerun replaces its own entry; newest first, as Jellyfin lists them.
-    versions = [v for v in plugin["versions"] if not (v["version"] == version and v["targetAbi"] == abi)]
-    plugin["versions"] = sorted([entry, *versions], key=lambda v: tuple(map(int, v["version"].split("."))), reverse=True)
+    else:
+        entry = {
+            "version": version,
+            "changelog": f"See {REPOSITORY}/releases/tag/{version}",
+            "targetAbi": abi,
+            "sourceUrl": url,
+            "checksum": checksum,
+            "timestamp": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        # A rerun replaces its own entry; newest first, as Jellyfin lists them.
+        versions = [v for v in plugin["versions"] if not (v["version"] == version and v["targetAbi"] == abi)]
+        plugin["versions"] = sorted([entry, *versions], key=lambda v: tuple(map(int, v["version"].split("."))), reverse=True)
+        print(f"manifest: {version} -> {url}")
     MANIFEST.write_text(json.dumps(repositories, indent=2) + "\n", encoding="utf-8")
-    print(f"manifest: {version} -> {url}")
 
 
 def main():

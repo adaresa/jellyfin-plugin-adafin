@@ -53,8 +53,9 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     public string WebHookLibraries { get; set; } = "Manhwa";
 
     /// <summary>
-    /// In Jellyfin's own home rows, for every client: Continue Reading keeps the chapter read last of each series in
-    /// the libraries above, and their Recently Added lists series instead of chapters. Applies while manhwa is on.
+    /// In Jellyfin's own home rows, for every client: Continue Reading shows each series in the libraries above once,
+    /// at the chapter the manhwa page continues it from (the one read last, or the next after a finished one), and
+    /// their Recently Added lists series instead of chapters. Applies while manhwa is on.
     /// </summary>
     public bool ManhwaRowsGrouped { get; set; } = true;
 }
