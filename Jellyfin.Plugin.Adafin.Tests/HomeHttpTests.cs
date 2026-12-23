@@ -68,6 +68,7 @@ public sealed class HomeHttpTests : IAsyncLifetime
     private readonly Dictionary<Guid, UserItemData> _data = [];
     private readonly List<InternalItemsQuery> _queries = [];
     private readonly List<DtoOptions> _dtoOptions = [];
+    private DtoOptions? _nextUpOptions;
     private EventHandler<UserDataSaveEventArgs>? _saved;
     private bool _enabled = true;
     private bool _continueWatching;
@@ -120,6 +121,7 @@ public sealed class HomeHttpTests : IAsyncLifetime
             var query = (NextUpQuery)arguments![0]!;
             Assert.Equal(_clock.Now.UtcDateTime.AddDays(-90), query.NextUpDateCutoff);
             Assert.False(query.EnableResumable);
+            _nextUpOptions = (DtoOptions)arguments[1]!;
             return new QueryResult<BaseItem>(Sees(query.User) ? [_next] : []);
         });
         var userData = Proxy<IUserDataManager>.Make((method, arguments) => method.Name switch
@@ -265,6 +267,16 @@ public sealed class HomeHttpTests : IAsyncLifetime
         Assert.Equal([ItemFields.DateCreated, ItemFields.PrimaryImageAspectRatio], options.Fields);
         Assert.True(options.EnableUserData);
         Assert.Equal(1, options.ImageTypeLimit);
+    }
+
+    [Fact]
+    public async Task LookupsThatBecomeCardsReadTheirPictures()
+    {
+        // Jellyfin leaves the pictures off an item read without images, and the DTO pass cannot add them back.
+        await Entries("continue");
+        Assert.True(Resume().DtoOptions.EnableImages);
+        Assert.True(Latest().DtoOptions.EnableImages);
+        Assert.True(_nextUpOptions!.EnableImages);
     }
 
     [Fact]
