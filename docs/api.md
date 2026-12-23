@@ -483,7 +483,7 @@ For request services, with a **Jellyfin API key** or an administrator's token:
 
 `event` is `MEDIA_AVAILABLE`, `MEDIA_APPROVED` or `MEDIA_DECLINED`; others are taken and ignored. `userId` is the
 requester's Jellyfin id; without one nobody is told. `mediaType` is `movie`, `tv` or `manhwa`, and `itemId` the
-movie, show or series folder in Jellyfin, when it is there.
+movie or show in Jellyfin when it is there; for manhwa the series folder or any of its chapters.
 
 **Seerr:** under Settings > Notifications > Webhook, set the URL to
 `http://<jellyfin>:8096/adafin/v1/notifications/requests`, the authorization header to

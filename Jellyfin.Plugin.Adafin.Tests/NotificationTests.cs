@@ -468,6 +468,28 @@ public sealed class NotificationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AManhwaRequestOpensItsSeriesFromAnyChapter()
+    {
+        await Register();
+        await Report(Available(Chapter(1), "manhwa"));
+        await Later(TimeSpan.Zero);
+        var message = Assert.Single(_push.Sent);
+        Assert.Equal("Your request is ready to read", (string)message["body"]!);
+        Assert.Equal(_manhwa.Id.ToString("N"), (string)message["data"]!["seriesId"]!);
+    }
+
+    [Fact]
+    public async Task AnEpisodeNamedAfterItsFileIsToldByNumber()
+    {
+        await Register();
+        var episode = Episode(_watched, 1);
+        episode.Name = "1x1";
+        Added(episode);
+        await Settle();
+        Assert.Equal(["A Watched Show: New episode: S1 E1"], Told());
+    }
+
+    [Fact]
     public async Task ATitleThePersonCannotOpenIsToldWithoutALink()
     {
         await Register();

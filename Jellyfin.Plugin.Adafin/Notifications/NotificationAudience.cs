@@ -31,6 +31,9 @@ public sealed class NotificationAudience(ILibraryManager library, IUserManager u
 
     public BaseItem? Visible(Guid id, User user) => id == Guid.Empty ? null : library.GetItemById<BaseItem>(id, user);
 
+    /// <summary>A manhwa chapter's series, since a tap opens that; any other title is itself.</summary>
+    public Guid Title(BaseItem item) => ManhwaCatalog.IsChapter(item) ? catalog.SeriesKey(item) : item.Id;
+
     /// <summary>The movie and show libraries the person can open, by name.</summary>
     public IReadOnlyList<(Guid Id, string Name)> Libraries(User user) =>
         library.GetUserRootFolder().GetChildren(user, true)
@@ -57,7 +60,8 @@ public sealed class NotificationAudience(ILibraryManager library, IUserManager u
                     if (!(choices.Wants(NotificationEvents.ItemAdded) && InWantedLibrary(seen, choices)) && !Follows(episode.SeriesId)) break;
                     news.Add(new News(NewsKind.Episode, episode.Id, episode.SeriesId, episode.SeriesName ?? "New episode")
                     {
-                        Name = episode.Name,
+                        // Without metadata, Jellyfin names an episode after its file.
+                        Name = episode.Name == Path.GetFileNameWithoutExtension(episode.Path) ? null : episode.Name,
                         Season = episode.ParentIndexNumber,
                         Number = episode.IndexNumber,
                         NumberEnd = episode.IndexNumberEnd,

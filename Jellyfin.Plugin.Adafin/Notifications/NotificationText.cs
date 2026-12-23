@@ -69,7 +69,7 @@ public static class NotificationText
 
     private static string Label(News episode)
     {
-        // Jellyfin names an episode it knows nothing about "Episode 5", or after its file.
+        // "Episode 5" says nothing the number doesn't.
         var name = string.IsNullOrWhiteSpace(episode.Name) || episode.Name.StartsWith("Episode ", StringComparison.OrdinalIgnoreCase)
             ? null : episode.Name.Trim();
         if (episode.Season is not { } season || episode.Number is not { } number) return name is null ? string.Empty : ": " + name;

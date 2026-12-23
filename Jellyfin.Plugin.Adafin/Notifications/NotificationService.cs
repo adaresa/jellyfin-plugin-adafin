@@ -224,9 +224,9 @@ public sealed class NotificationService : IHostedService, IDisposable
             var choices = _store.Choices(user.Id);
             if (choices.IsPaused(now.UtcDateTime) || !choices.Wants(NotificationEvents.Requests)) continue;
             // A title the person cannot open (yet) is still told about, but opens nothing.
-            var item = report.Item is { } id && _audience.Visible(id, user) is not null ? id : (Guid?)null;
+            var item = report.Item is { } id && _audience.Visible(id, user) is { } seen ? _audience.Title(seen) : (Guid?)null;
             if (NotificationText.Request(report.Outcome, report.Title, report.MediaType, item) is not { } message) continue;
-            if (report.Outcome == "available" && report.Item is { } title)
+            if (report.Outcome == "available" && (item ?? report.Item) is { } title)
             {
                 if (Lately(_toldNew, user.Id, title, now)) continue;
                 _toldReady[(user.Id, title)] = now;
