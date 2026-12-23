@@ -26,8 +26,10 @@ public sealed class NotificationAudience(ILibraryManager library, IUserManager u
     public bool Exists(Guid id) => users.GetUserById(id) is not null;
 
     /// <summary>Whether the person is still signed in on the phone: signing it out in the dashboard ends its notifications too.</summary>
-    public bool SignedIn(PushDevice device) =>
-        devices.GetDevices(new DeviceQuery { UserId = device.UserId, DeviceId = device.DeviceId, Limit = 1 }).Items.Count > 0;
+    public bool SignedIn(PushDevice device) => SignedIn(device.UserId, device.DeviceId);
+
+    public bool SignedIn(Guid user, string deviceId) =>
+        devices.GetDevices(new DeviceQuery { UserId = user, DeviceId = deviceId, Limit = 1 }).Items.Count > 0;
 
     public BaseItem? Visible(Guid id, User user) => id == Guid.Empty ? null : library.GetItemById<BaseItem>(id, user);
 

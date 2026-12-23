@@ -429,6 +429,7 @@ Everything is the caller's own. **503** means the choice or phone could not be s
   A series just told about waits an hour before the next message. More than three shows, movies or manhwa series at
   once become one message.
 - An item that returns within a week of being removed or told about (a better file, a drive that was away) is not new.
+  Another version of a title that is already there is not new either.
 - A request that is ready and the same title's arrival within 6 hours are told once.
 - A phone signed out of Jellyfin in the dashboard, or whose app was removed, gets nothing more.
 

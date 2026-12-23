@@ -63,6 +63,14 @@ public sealed class NotificationStore
         [JsonPropertyName("users")] public Dictionary<string, NotificationChoices> Users { get; init; } = [];
         /// <summary>Items added but not told yet when Jellyfin stopped.</summary>
         [JsonPropertyName("waiting")] public List<Guid> Waiting { get; set; } = [];
+        /// <summary>What had been told about or removed when Jellyfin stopped, and when.</summary>
+        [JsonPropertyName("known")] public Dictionary<string, DateTimeOffset> Known { get; set; } = [];
+
+        /// <summary>A null where the app never writes one: the file was damaged or edited.</summary>
+        [JsonIgnore]
+        public bool Broken => Devices is null || Users is null || Waiting is null || Known is null
+            || Devices.Any(device => device is not { DeviceId: not null, Token: not null })
+            || Users.Values.Any(choices => choices is not { Events: not null, MutedLibraries: not null, MutedSeries: not null });
     }
 
     private readonly object _gate = new();
@@ -79,8 +87,8 @@ public sealed class NotificationStore
         try
         {
             if (File.Exists(path))
-                _state = JsonSerializer.Deserialize<State>(File.ReadAllText(path))
-                    ?? throw new InvalidDataException("The notification state is empty.");
+                _state = JsonSerializer.Deserialize<State>(File.ReadAllText(path)) is { Broken: false } state
+                    ? state : throw new InvalidDataException("The notification state is damaged.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or NotSupportedException)
         {
@@ -156,25 +164,28 @@ public sealed class NotificationStore
         }
     }
 
-    /// <summary>The items left waiting by the last stop, once.</summary>
-    public IReadOnlyList<Guid> TakeWaiting()
+    /// <summary>What <see cref="Keep"/> kept at the last stop, once.</summary>
+    public (IReadOnlyList<Guid> Waiting, IReadOnlyDictionary<string, DateTimeOffset> Known) Take()
     {
         lock (_gate)
         {
-            if (_state.Waiting.Count == 0) return [];
-            var waiting = _state.Waiting;
+            var kept = (_state.Waiting, _state.Known);
+            if (kept.Waiting.Count == 0 && kept.Known.Count == 0) return kept;
             _state.Waiting = [];
+            _state.Known = [];
             Save();
-            return waiting;
+            return kept;
         }
     }
 
-    public void KeepWaiting(IEnumerable<Guid> items)
+    /// <summary>Keeps, over a restart, the items not told yet and the titles that are no longer new.</summary>
+    public void Keep(IEnumerable<Guid> waiting, IEnumerable<KeyValuePair<string, DateTimeOffset>> known)
     {
         lock (_gate)
         {
             if (!Healthy) return;
-            _state.Waiting = items.ToList();
+            _state.Waiting = waiting.ToList();
+            _state.Known = new Dictionary<string, DateTimeOffset>(known);
             Save();
         }
     }

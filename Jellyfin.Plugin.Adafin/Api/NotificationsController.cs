@@ -42,8 +42,9 @@ public sealed class NotificationsController(IUserManager userManager, Notificati
             || JsonBody.Text(body, "token") is not { } token || !ExpoPush.IsToken(token)
             || JsonBody.Text(body, "deviceId") is not { Length: > 0 and <= MaxDeviceId } deviceId)
             return BadRequest();
-        // The phone the caller signed in on, so nobody registers over someone else's.
-        if (User.FindFirst("Jellyfin-DeviceId")?.Value is { Length: > 0 } own && own != deviceId) return BadRequest();
+        // The phone the caller signed in on, so nobody registers over someone else's. The claim is what the request
+        // says, so the caller must have a session on that phone too.
+        if (User.FindFirst("Jellyfin-DeviceId")?.Value is { Length: > 0 } own && own != deviceId || !audience.SignedIn(user.Id, deviceId)) return BadRequest();
         var capabilities = body.TryGetProperty("capabilities", out var value) && value.ValueKind == JsonValueKind.Object ? value : default;
         return Kept(store.Register(deviceId, token, user.Id, Level(capabilities, "channels"), Level(capabilities, "categories"))) ?? NoContent();
     }

@@ -86,7 +86,9 @@ public sealed class NotificationService : IHostedService, IDisposable
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        foreach (var id in _store.TakeWaiting()) Wait(id);
+        var (waiting, known) = _store.Take();
+        foreach (var (key, at) in known) _known[key] = at;
+        foreach (var id in waiting) Wait(id);
         _library.ItemAdded += OnAdded;
         _library.ItemRemoved += OnRemoved;
         _worker = Task.Run(WorkAsync, CancellationToken.None);
@@ -100,8 +102,9 @@ public sealed class NotificationService : IHostedService, IDisposable
         await _stopping.CancelAsync().ConfigureAwait(false);
         await _worker.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         Guid[] waiting;
-        lock (_gate) waiting = _waiting.ToArray();
-        if (waiting.Length > 0) _store.KeepWaiting(waiting);
+        KeyValuePair<string, DateTimeOffset>[] known;
+        lock (_gate) (waiting, known) = (_waiting.ToArray(), _known.ToArray());
+        if (waiting.Length + known.Length > 0) _store.Keep(waiting, known);
     }
 
     public void Dispose()
@@ -138,7 +141,10 @@ public sealed class NotificationService : IHostedService, IDisposable
         return true;
     }
 
-    private static bool IsNews(BaseItem? item) =>
+    /// <summary>A second file of a title (another quality) is an item of its own, but not a new title.</summary>
+    private static bool IsNews(BaseItem? item) => item is not Video { PrimaryVersionId: not null } && IsTitle(item);
+
+    private static bool IsTitle(BaseItem? item) =>
         item is { IsVirtualItem: false } and (Movie or Episode) || ManhwaCatalog.IsChapter(item);
 
     private void Wait(Guid item)
@@ -284,7 +290,23 @@ public sealed class NotificationService : IHostedService, IDisposable
             }
         }
         foreach (var told in series) _toldSeries[told] = now;
-        await _push.SendAsync(messages, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _push.SendAsync(messages, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Jellyfin stops while the push service is slow: told after the restart instead.
+            lock (_gate)
+            {
+                foreach (var item in due)
+                {
+                    _known.Remove(Key(item));
+                    _waiting.Add(item.Id);
+                }
+            }
+            throw;
+        }
     }
 
     private IEnumerable<(PushDevice, PushMessage)> News(IGrouping<Guid, PushDevice> phones, IReadOnlyCollection<BaseItem> due, DateTimeOffset now)
@@ -299,7 +321,7 @@ public sealed class NotificationService : IHostedService, IDisposable
         var signedIn = phones.Where(_audience.SignedIn).ToArray();
         if (signedIn.Length == 0) return [];
         var news = _audience.News(user, choices, due).Where(item => !Lately(_toldReady, user.Id, item.Group, now)).ToArray();
-        foreach (var item in news) _toldNew[(user.Id, item.Group)] = now;
+        foreach (var title in NotificationText.OnTheirOwn(news)) _toldNew[(user.Id, title)] = now;
         return NotificationText.For(news).SelectMany(message => signedIn.Select(device => (device, message))).ToArray();
     }
 

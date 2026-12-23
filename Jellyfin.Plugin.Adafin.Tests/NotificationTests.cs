@@ -410,8 +410,84 @@ public sealed class NotificationTests : IAsyncLifetime
         await Register();
         Added(Episode(_watched, 1));
         await _service.StopAsync(default);
-        Assert.Single(new NotificationStore(StatePath, _clock, NullLogger.Instance).TakeWaiting());
-        Assert.Empty(new NotificationStore(StatePath, _clock, NullLogger.Instance).TakeWaiting());
+        Assert.Single(new NotificationStore(StatePath, _clock, NullLogger.Instance).Take().Waiting);
+        Assert.Empty(new NotificationStore(StatePath, _clock, NullLogger.Instance).Take().Waiting);
+    }
+
+    [Fact]
+    public async Task WhatWasToldIsStillKnownAfterTheRestart()
+    {
+        await Register();
+        Added(Episode(_watched, 1));
+        await Settle();
+        await _service.StopAsync(default);
+        Assert.Equal([$"e|{_watched.Id:N}|1|1"], new NotificationStore(StatePath, _clock, NullLogger.Instance).Take().Known.Keys);
+    }
+
+    [Fact]
+    public async Task WhatCouldNotBeSentBeforeAStopWaitsForTheRestart()
+    {
+        await Register();
+        Added(Episode(_watched, 1));
+        _clock.Now += NotificationService.Settle;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.TickAsync(new CancellationToken(true)));
+        await _service.StopAsync(default);
+        var (waiting, known) = new NotificationStore(StatePath, _clock, NullLogger.Instance).Take();
+        Assert.Single(waiting);
+        Assert.Empty(known);
+    }
+
+    [Theory]
+    [InlineData("""{ "waiting": null }""")]
+    [InlineData("""{ "devices": null }""")]
+    [InlineData("""{ "devices": [null] }""")]
+    [InlineData("""{ "users": { "a": { "events": null } } }""")]
+    [InlineData("null")]
+    [InlineData("{")]
+    public void ADamagedFileTurnsNotificationsOffAndIsLeftAlone(string content)
+    {
+        Directory.CreateDirectory(_directory);
+        File.WriteAllText(StatePath, content);
+        var store = new NotificationStore(StatePath, _clock, NullLogger.Instance);
+        Assert.False(store.Healthy);
+        Assert.Empty(store.Take().Waiting);
+        Assert.False(store.Register("phone", Token, _viewer.Id, 1, 1));
+        Assert.Equal(content, File.ReadAllText(StatePath));
+    }
+
+    [Fact]
+    public async Task AnotherQualityOfATitleIsNotNews()
+    {
+        await Register();
+        var copy = Episode(_watched, 1);
+        copy.PrimaryVersionId = Guid.NewGuid();
+        var late = Episode(_watched, 2);
+        Added(copy, late);
+        late.PrimaryVersionId = Guid.NewGuid(); // known only once its metadata is in
+        await Settle();
+        Assert.Empty(_push.Sent);
+    }
+
+    [Fact]
+    public async Task ARequestThatASummaryLeftUnnamedIsStillTold()
+    {
+        await Register();
+        await Mine(HttpMethod.Put, body: """{ "events": { "itemAdded": true } }""");
+        var movies = new[] { Movie("A"), Movie("B"), Movie("C"), Movie("D") };
+        Added(movies);
+        await Settle();
+        await Report(Available(movies[3]));
+        await Later(TimeSpan.Zero);
+        Assert.Equal(["4 new movies: A, B, C and 1 more", "D (2026): Your request is ready to watch"], Told());
+    }
+
+    [Fact]
+    public async Task APhoneWithoutASessionIsNotRegistered()
+    {
+        _signedOut.Add(_viewer.Id);
+        Assert.Equal(HttpStatusCode.BadRequest, await Status(HttpMethod.Post, "device", _viewer,
+            $$"""{ "token": "{{Token}}", "deviceId": "phone" }""", device: "phone"));
+        Assert.Empty(_store.Devices());
     }
 
     // Requests
@@ -638,7 +714,7 @@ public sealed class NotificationTests : IAsyncLifetime
         Assert.False(store.Healthy);
         Assert.False(store.Register("phone", Token, _viewer.Id, 0, 0));
         Assert.False(store.Change(_viewer.Id, choices => choices));
-        store.KeepWaiting([Guid.NewGuid()]);
+        store.Keep([Guid.NewGuid()], []);
         Assert.Equal("not json", await File.ReadAllTextAsync(StatePath));
     }
 

@@ -37,12 +37,18 @@ public static class NotificationText
         var messages = new List<PushMessage>();
         foreach (var kind in news.GroupBy(item => item.Kind).OrderBy(kind => kind.Key))
         {
-            var groups = kind.GroupBy(item => item.Group).Select(group => group.ToArray()).ToArray();
+            var groups = Groups(kind);
             if (groups.Length > MostAtOnce) messages.Add(Summary(kind.Key, groups));
             else messages.AddRange(groups.Select(One));
         }
         return messages;
     }
+
+    /// <summary>The titles that get a message of their own: a summary may leave one unnamed.</summary>
+    public static IEnumerable<Guid> OnTheirOwn(IEnumerable<News> news) =>
+        news.GroupBy(item => item.Kind).Select(Groups).Where(groups => groups.Length <= MostAtOnce).SelectMany(groups => groups.Select(group => group[0].Group));
+
+    private static News[][] Groups(IEnumerable<News> kind) => kind.GroupBy(item => item.Group).Select(group => group.ToArray()).ToArray();
 
     private static PushMessage One(News[] group) => group[0].Kind switch
     {
