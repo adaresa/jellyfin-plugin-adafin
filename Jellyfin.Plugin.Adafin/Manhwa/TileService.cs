@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 
@@ -36,6 +37,8 @@ public sealed class TileService : IDisposable
     private readonly ConcurrentDictionary<Guid, Known> _current = new();
     private readonly ConcurrentDictionary<string, ChapterUnreadableException> _failures = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _pageCounts = new(StringComparer.Ordinal);
+    private readonly string _pageCountsFile;
+    private readonly Lock _pageCountsLock = new();
     private readonly ConcurrentDictionary<string, Lazy<Task>> _pageRenders = new(StringComparer.Ordinal);
     private readonly Channel<(Guid Item, string Path)> _queue = Channel.CreateUnbounded<(Guid, string)>(new() { SingleReader = true });
     private readonly ConcurrentDictionary<Guid, byte> _queued = new();
@@ -48,6 +51,8 @@ public sealed class TileService : IDisposable
         _logger = logger;
         _clock = clock ?? TimeProvider.System;
         _renders = new SemaphoreSlim(Math.Clamp(renderThreads, 1, MaxRenderThreads));
+        _pageCountsFile = Path.Combine(cache.Root, "page-counts.txt");
+        LoadPageCounts();
     }
 
     public TileCache Cache => _cache;
@@ -87,12 +92,14 @@ public sealed class TileService : IDisposable
         }
         if (_current.Count >= MaxRemembered) _current.Clear();
         _current[item] = new Known(layout, now);
+        CountPages(TileCache.Name(item, version), layout.Pages.Count);
         return layout;
     }
 
     /// <summary>
     /// The chapter file's version and page count: a stat, plus the archive's directory the first time a version is
-    /// seen (no page is read or decoded). Null when the file is missing; <c>Pages</c> is null when it is unreadable.
+    /// seen (no page is read or decoded), which is remembered on disk: opening every chapter of a long series takes
+    /// seconds. Null when the file is missing; <c>Pages</c> is null when it is unreadable.
     /// </summary>
     public ChapterFacts? Facts(Guid item, string path)
     {
@@ -122,11 +129,57 @@ public sealed class TileService : IDisposable
             {
                 return new(version, null);
             }
-            // Each entry is a few dozen bytes; past the bound the memo starts over.
-            if (_pageCounts.Count >= MaxPageCounts) _pageCounts.Clear();
-            _pageCounts[key] = count;
+            CountPages(key, count);
         }
         return new(version, count >= 0 ? count : null);
+    }
+
+    /// <summary>Remembers a chapter version's page count, on disk too unless it is unreadable (negative).</summary>
+    private void CountPages(string key, int count)
+    {
+        if (_pageCounts.TryGetValue(key, out var known) && known == count) return;
+        lock (_pageCountsLock)
+        {
+            try
+            {
+                // Each entry is a few dozen bytes; past the bound the memo starts over.
+                if (_pageCounts.Count >= MaxPageCounts)
+                {
+                    _pageCounts.Clear();
+                    File.Delete(_pageCountsFile);
+                }
+                _pageCounts[key] = count;
+                if (count >= 0) File.AppendAllText(_pageCountsFile, string.Create(CultureInfo.InvariantCulture, $"{key} {count}\n"));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not save a chapter's page count");
+            }
+        }
+    }
+
+    /// <summary>Reads the saved page counts. A line cut short by a crash is skipped, and its chapter counted again.</summary>
+    private void LoadPageCounts()
+    {
+        try
+        {
+            if (!File.Exists(_pageCountsFile)) return;
+            var text = File.ReadAllText(_pageCountsFile);
+            var lines = text[..(text.LastIndexOf('\n') + 1)].Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            // Lines of replaced chapters stay behind, so a file past the bound starts over.
+            if (lines.Length >= MaxPageCounts)
+            {
+                File.Delete(_pageCountsFile);
+                return;
+            }
+            foreach (var line in lines)
+                if (line.Split(' ') is [var key, var pages] && int.TryParse(pages, NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+                    _pageCounts[key] = count;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not read the saved page counts");
+        }
     }
 
     /// <summary>
