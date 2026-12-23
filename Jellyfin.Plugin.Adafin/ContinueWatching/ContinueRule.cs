@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Entities;
+using MediaBrowser.Controller.Dto;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.Logging;
 
@@ -70,6 +72,40 @@ public sealed class ContinueRule
     }
 
     /// <summary>
+    /// The shows among <paramref name="shows"/> the user only tried: an episode is still pending, and none was played
+    /// or qualified. Next Up offers such a show's first episode, whichever was tried, so it is left out as well.
+    /// Any failure leaves nothing out.
+    /// </summary>
+    public IReadOnlySet<Guid> HeldShows(Guid userId, IEnumerable<Guid> shows)
+    {
+        try
+        {
+            var pending = _tracker.Pending(userId).ToArray();
+            if (pending.Length == 0) return new HashSet<Guid>();
+            var asked = shows.ToHashSet();
+            if (asked.Count == 0 || _users.GetUserById(userId) is not { } user) return new HashSet<Guid>();
+            var qualified = _tracker.Qualified(userId).ToArray();
+            return _library.GetItemList(new InternalItemsQuery(user)
+                {
+                    IncludeItemTypes = [BaseItemKind.Episode],
+                    ItemIds = pending,
+                    Recursive = true,
+                    DtoOptions = new DtoOptions(false) { EnableImages = false, EnableUserData = false },
+                })
+                .OfType<Episode>().Select(episode => episode.SeriesId).Distinct()
+                .Where(show => asked.Contains(show)
+                    && !Exists(user, show, null, query => query.IsPlayed = true)
+                    && !(qualified.Length > 0 && Exists(user, show, null, query => query.ItemIds = qualified)))
+                .ToHashSet();
+        }
+        catch (Exception error)
+        {
+            _logger.LogWarning("Continue Watching could not look up the shows only tried ({ErrorType}); nothing is left out.", error.GetType().Name);
+            return new HashSet<Guid>();
+        }
+    }
+
+    /// <summary>
     /// The rule itself. An item <paramref name="pending"/> is left out unless it is an episode of a show the user is
     /// already watching: one with another episode shown in the same row, or, by <paramref name="watching"/>, another
     /// episode played or qualified for the user.
@@ -95,14 +131,14 @@ public sealed class ContinueRule
             if (key.User == user) _known.TryRemove(key, out _);
     }
 
-    /// <summary>Whether the user has an episode of <paramref name="show"/> other than <paramref name="item"/> that <paramref name="narrow"/> keeps.</summary>
-    private bool Exists(User user, Guid show, Guid item, Action<InternalItemsQuery> narrow)
+    /// <summary>Whether the user has an episode of <paramref name="show"/> (other than <paramref name="item"/>, when given) that <paramref name="narrow"/> keeps.</summary>
+    private bool Exists(User user, Guid show, Guid? item, Action<InternalItemsQuery> narrow)
     {
         var query = new InternalItemsQuery(user)
         {
             IncludeItemTypes = [BaseItemKind.Episode],
             AncestorIds = [show],
-            ExcludeItemIds = [item],
+            ExcludeItemIds = item is { } other ? [other] : [],
             Recursive = true,
             IsVirtualItem = false,
             Limit = 1,

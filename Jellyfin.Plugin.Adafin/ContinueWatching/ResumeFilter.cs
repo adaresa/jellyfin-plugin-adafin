@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 
 namespace Jellyfin.Plugin.Adafin.ContinueWatching;
 
-/// <summary>Filter server results; never alter saved progress or Next Up.</summary>
+/// <summary>Filter server results; never alter saved progress.</summary>
 public sealed class ResumeFilter(ContinueRule rule, ContinueWatchingSwitch enabled) : IAsyncActionFilter, IOrderedFilter
 {
     // Run outside Enhanced's filters so manual removals stay removed, and both

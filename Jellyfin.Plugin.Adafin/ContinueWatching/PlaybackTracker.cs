@@ -56,6 +56,15 @@ public sealed class PlaybackTracker : IEventConsumer<PlaybackStartEventArgs>,
         }
     }
 
+    /// <summary>The items <paramref name="user"/> tried that have not qualified yet; none while the rule stands aside.</summary>
+    public IReadOnlyList<Guid> Pending(Guid user)
+    {
+        lock (_gate)
+        {
+            return _trackingFailed || !_store.Healthy ? [] : _store.Pending(user);
+        }
+    }
+
     public Task OnEvent(PlaybackStartEventArgs e) => Guard(() =>
     {
         if (_trackingFailed || e.Item is not Movie and not Episode || e.Session is null) return;

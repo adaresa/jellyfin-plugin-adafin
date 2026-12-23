@@ -372,7 +372,9 @@ Not a route. When the admin turns it on, Jellyfin's own Resume endpoints (`/User
 `/Users/{userId}/Items/Resume`), and Home's `continue`, leave out a new movie, or a new show's episode, until one
 playback of it has had three minutes of observed play. An episode of a show the user is already watching (another
 of its episodes played, or qualified, for that user) is not left out, at any progress. Pagination and
-`TotalRecordCount` are computed after the filter. Saved positions, watched state and Next Up are never changed. Details: the [README](../README.md#continue-watching).
+`TotalRecordCount` are computed after the filter. A show left out that way, with no episode played or qualified, is
+left out of `/Shows/NextUp` (unless the request names a `seriesId`) and of Home's feeds as a next up as well. Saved
+positions and watched state are never changed. Details: the [README](../README.md#continue-watching).
 
 **One episode per show** (on by default, independent of the rule above): in the same Resume responses, of one
 show's episodes only the one played last stays, in its show's first place; movies and everything else stay as they
