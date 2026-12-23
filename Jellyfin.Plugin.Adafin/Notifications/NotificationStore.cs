@@ -63,12 +63,15 @@ public sealed class NotificationStore
         [JsonPropertyName("users")] public Dictionary<string, NotificationChoices> Users { get; init; } = [];
         /// <summary>Items added but not told yet when Jellyfin stopped.</summary>
         [JsonPropertyName("waiting")] public List<Guid> Waiting { get; set; } = [];
+        /// <summary>Request outcomes not told yet when Jellyfin stopped.</summary>
+        [JsonPropertyName("reports")] public List<RequestReport> Reports { get; set; } = [];
         /// <summary>What had been told about or removed when Jellyfin stopped, and when.</summary>
         [JsonPropertyName("known")] public Dictionary<string, DateTimeOffset> Known { get; set; } = [];
 
         /// <summary>A null where the app never writes one: the file was damaged or edited.</summary>
         [JsonIgnore]
-        public bool Broken => Devices is null || Users is null || Waiting is null || Known is null
+        public bool Broken => Devices is null || Users is null || Waiting is null || Known is null || Reports is null
+            || Reports.Any(report => report is not { Outcome: not null, Title: not null })
             || Devices.Any(device => device is not { DeviceId: not null, Token: not null })
             || Users.Values.Any(choices => choices is not { Events: not null, MutedLibraries: not null, MutedSeries: not null });
     }
@@ -165,26 +168,27 @@ public sealed class NotificationStore
     }
 
     /// <summary>What <see cref="Keep"/> kept at the last stop, once.</summary>
-    public (IReadOnlyList<Guid> Waiting, IReadOnlyDictionary<string, DateTimeOffset> Known) Take()
+    public (IReadOnlyList<Guid> Waiting, IReadOnlyList<RequestReport> Reports, IReadOnlyDictionary<string, DateTimeOffset> Known) Take()
     {
         lock (_gate)
         {
-            var kept = (_state.Waiting, _state.Known);
-            if (kept.Waiting.Count == 0 && kept.Known.Count == 0) return kept;
+            var kept = (_state.Waiting, _state.Reports, _state.Known);
+            if (kept.Waiting.Count == 0 && kept.Reports.Count == 0) return kept;
             _state.Waiting = [];
-            _state.Known = [];
+            _state.Reports = []; // Known stays: it is all there is after a crash.
             Save();
             return kept;
         }
     }
 
-    /// <summary>Keeps, over a restart, the items not told yet and the titles that are no longer new.</summary>
-    public void Keep(IEnumerable<Guid> waiting, IEnumerable<KeyValuePair<string, DateTimeOffset>> known)
+    /// <summary>Keeps, over a restart, the news not told yet and the titles that are no longer new.</summary>
+    public void Keep(IEnumerable<Guid> waiting, IEnumerable<RequestReport> reports, IEnumerable<KeyValuePair<string, DateTimeOffset>> known)
     {
         lock (_gate)
         {
             if (!Healthy) return;
             _state.Waiting = waiting.ToList();
+            _state.Reports = reports.ToList();
             _state.Known = new Dictionary<string, DateTimeOffset>(known);
             Save();
         }

@@ -431,9 +431,12 @@ public sealed class NotificationTests : IAsyncLifetime
         Added(Episode(_watched, 1));
         _clock.Now += NotificationService.Settle;
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.TickAsync(new CancellationToken(true)));
+        await Report(Available(Movie("A Movie")));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _service.TickAsync(new CancellationToken(true)));
         await _service.StopAsync(default);
-        var (waiting, known) = new NotificationStore(StatePath, _clock, NullLogger.Instance).Take();
+        var (waiting, reports, known) = new NotificationStore(StatePath, _clock, NullLogger.Instance).Take();
         Assert.Single(waiting);
+        Assert.Equal("A Movie (2026)", Assert.Single(reports).Title);
         Assert.Empty(known);
     }
 
@@ -714,7 +717,7 @@ public sealed class NotificationTests : IAsyncLifetime
         Assert.False(store.Healthy);
         Assert.False(store.Register("phone", Token, _viewer.Id, 0, 0));
         Assert.False(store.Change(_viewer.Id, choices => choices));
-        store.Keep([Guid.NewGuid()], []);
+        store.Keep([Guid.NewGuid()], [], []);
         Assert.Equal("not json", await File.ReadAllTextAsync(StatePath));
     }
 

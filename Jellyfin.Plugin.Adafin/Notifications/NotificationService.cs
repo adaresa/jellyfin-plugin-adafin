@@ -86,7 +86,8 @@ public sealed class NotificationService : IHostedService, IDisposable
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        var (waiting, known) = _store.Take();
+        var (waiting, reports, known) = _store.Take();
+        foreach (var report in reports) _reports.Enqueue(report);
         foreach (var (key, at) in known) _known[key] = at;
         foreach (var id in waiting) Wait(id);
         _library.ItemAdded += OnAdded;
@@ -103,8 +104,9 @@ public sealed class NotificationService : IHostedService, IDisposable
         await _worker.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         Guid[] waiting;
         KeyValuePair<string, DateTimeOffset>[] known;
-        lock (_gate) (waiting, known) = (_waiting.ToArray(), _known.ToArray());
-        if (waiting.Length + known.Length > 0) _store.Keep(waiting, known);
+        RequestReport[] reports;
+        lock (_gate) (waiting, reports, known) = (_waiting.ToArray(), _reports.ToArray(), _known.ToArray());
+        if (waiting.Length + reports.Length + known.Length > 0) _store.Keep(waiting, reports, known);
     }
 
     public void Dispose()
@@ -239,7 +241,17 @@ public sealed class NotificationService : IHostedService, IDisposable
             }
             messages.AddRange(phones[user.Id].Where(_audience.SignedIn).Select(device => (device, message)));
         }
-        await _push.SendAsync(messages, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _push.SendAsync(messages, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Nobody reports it twice, so it is told after the restart.
+            lock (_gate)
+                foreach (var report in reports) _reports.Enqueue(report);
+            throw;
+        }
     }
 
     private async Task TellNewsAsync(CancellationToken cancellationToken)
@@ -296,7 +308,8 @@ public sealed class NotificationService : IHostedService, IDisposable
         }
         catch (OperationCanceledException)
         {
-            // Jellyfin stops while the push service is slow: told after the restart instead.
+            // Jellyfin stops while the push service is slow: told after the restart instead. A phone
+            // that already got it hears twice, rather than the others not at all.
             lock (_gate)
             {
                 foreach (var item in due)
