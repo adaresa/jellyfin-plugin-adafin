@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "1.4.1.0",
+        "changelog": "See https://github.com/adaresa/jellyfin-plugin-adafin/releases/tag/1.4.1.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/adaresa/jellyfin-plugin-adafin/releases/download/1.4.1.0/adafin-1.4.1.0.zip",
+        "checksum": "15c748bf2c189f8baf2aea8336c1696a",
+        "timestamp": "2026-12-23T00:41:43Z"
+      },
+      {
         "version": "1.4.0.0",
         "changelog": "See https://github.com/adaresa/jellyfin-plugin-adafin/releases/tag/1.4.0.0",
         "targetAbi": "12.0.0.0",
