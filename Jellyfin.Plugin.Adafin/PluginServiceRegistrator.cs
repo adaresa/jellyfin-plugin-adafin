@@ -30,7 +30,12 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<IEventConsumer<SessionEndedEventArgs>>(provider => provider.GetRequiredService<PlaybackTracker>());
         services.AddSingleton<ContinueRule>();
         services.AddSingleton<ResumeFilter>();
-        services.Configure<MvcOptions>(options => options.Filters.AddService<ResumeFilter>(ResumeFilter.FilterOrder));
+        services.AddSingleton<NextUpFilter>();
+        services.Configure<MvcOptions>(options =>
+        {
+            options.Filters.AddService<ResumeFilter>(ResumeFilter.FilterOrder);
+            options.Filters.AddService<NextUpFilter>();
+        });
 
         // Manhwa is wired the same way: routes and the watcher read the switch per call.
         services.AddSingleton(new ManhwaSwitch(

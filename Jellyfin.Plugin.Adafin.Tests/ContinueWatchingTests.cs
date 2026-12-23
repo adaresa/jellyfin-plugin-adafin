@@ -81,6 +81,8 @@ public sealed class ContinueWatchingTests : IDisposable
     {
         var library = Proxy<ILibraryManager>.Make((method, arguments) =>
         {
+            if (method.Name == "GetItemList")
+                return _library.Where(episode => ((InternalItemsQuery)arguments![0]!).ItemIds.Contains(episode.Id)).Cast<BaseItem>().ToList();
             if (method.Name != "GetItemIds") throw new InvalidOperationException("Unexpected library call: " + method.Name);
             var query = (InternalItemsQuery)arguments![0]!;
             _lookups++;
@@ -465,6 +467,63 @@ public sealed class ContinueWatchingTests : IDisposable
         _played.Add((_user.Id, only.Id));
         Try(only, 30);
         Assert.Equal(new HashSet<Guid> { only.Id }, Rule().Hidden(_user.Id, [Row(only)]));
+    }
+
+    [Fact]
+    public void AShowOnlyTriedIsHeldFromNextUpUntilAnEpisodeCounts()
+    {
+        var (tried, watched, untouched) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        EpisodeOf(tried);
+        var late = EpisodeOf(tried);
+        var finished = EpisodeOf(watched);
+        var next = EpisodeOf(watched);
+        _played.Add((_user.Id, finished.Id));
+        Assert.Empty(Rule().HeldShows(_user.Id, [tried, watched, untouched]));
+        Try(late, 30);
+        Try(next, 30);
+        Assert.Equal(new HashSet<Guid> { tried }, Rule().HeldShows(_user.Id, [tried, watched, untouched]));
+        Assert.Empty(Rule().HeldShows(_user.Id, [watched]));
+        Assert.Empty(Rule().HeldShows(_otherUser.Id, [tried]));
+
+        // Skipping to the end marks the episode played: the one after it is a real next up.
+        _played.Add((_user.Id, late.Id));
+        Assert.Empty(Rule().HeldShows(_user.Id, [tried]));
+        _played.Remove((_user.Id, late.Id));
+        Try(late, 200);
+        Assert.Empty(Rule().HeldShows(_user.Id, [tried]));
+    }
+
+    [Fact]
+    public void TheNextUpRouteLeavesOutAShowOnlyTriedExceptOnItsOwnPage()
+    {
+        var (tried, other) = (Guid.NewGuid(), Guid.NewGuid());
+        var first = EpisodeOf(tried);
+        Try(EpisodeOf(tried), 30);
+        var next = EpisodeOf(other);
+        Assert.Equal([next.Id], NextUp(null).Items.Select(item => item.Id));
+        Assert.Equal(1, NextUp(null).TotalRecordCount);
+        Assert.Equal([first.Id, next.Id], NextUp(tried).Items.Select(item => item.Id));
+        Assert.Equal([first.Id, next.Id], NextUp(null, "GetUpcomingEpisodes").Items.Select(item => item.Id));
+        _enabled = false;
+        Assert.Equal([first.Id, next.Id], NextUp(null).Items.Select(item => item.Id));
+
+        QueryResult<BaseItemDto> NextUp(Guid? seriesId, string route = "GetNextUp")
+        {
+            var http = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("Jellyfin-UserId", _user.Id.ToString())], "test")),
+            };
+            var action = new ActionContext(http, new RouteData(), new ControllerActionDescriptor
+                { ControllerName = "TvShows", ActionName = route }, new ModelStateDictionary());
+            var executed = new ActionExecutedContext(action, [], new object())
+            {
+                Result = new ObjectResult(new QueryResult<BaseItemDto>(0, 2,
+                    new[] { first, next }.Select(episode => new BaseItemDto { Id = episode.Id, SeriesId = episode.SeriesId }).ToArray())),
+            };
+            var arguments = new Dictionary<string, object?> { ["seriesId"] = seriesId };
+            Run(new NextUpFilter(Rule(), Switch).OnActionExecutionAsync(new ActionExecutingContext(action, [], arguments, new object()), () => Task.FromResult(executed)));
+            return (QueryResult<BaseItemDto>)((ObjectResult)executed.Result!).Value!;
+        }
     }
 
     [Fact]

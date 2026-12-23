@@ -35,13 +35,15 @@ tries don't add up. An episode of a show you are already watching joins at once,
 episode, stop the next after thirty seconds, and the show stays in Continue Watching. "Already watching" means
 another episode of that show is played, or joined Continue Watching, for you; another user's history doesn't count.
 
-- It filters Jellyfin's Resume API results and the app's Home Continue, so every client sees the same rule.
+- It filters Jellyfin's Resume and Next Up API results and the app's Home Continue, so every client sees the same rule.
 - Time counts from the clients' own progress reports: pauses, stalls, Jellyfin's extrapolated reports, big seeks
   and backward seeks add nothing, and fast playback still needs three real minutes.
 - Unfinished items that already have a saved position are admitted at their next playback. Once admitted, an item
   stays admitted; a rewatch after finishing, or a manual reset, has to qualify again.
 - Each user, device and browser tab has its own attempt. A restart loses only the attempt in progress.
-- Saved positions, watched state and Next Up are never changed. If its state can't be read or written, the rule
+- A new show tried for less than that stays out of Next Up too, where Jellyfin would offer its first episode whichever
+  one was tried. A show's own page still offers it.
+- Saved positions and watched state are never changed. If its state can't be read or written, the rule
   stands aside and logs a warning: nothing is hidden.
 - State is one small file of per-user, per-item flags in Jellyfin's data folder: `data/adafin/continue-watching.json`.
 

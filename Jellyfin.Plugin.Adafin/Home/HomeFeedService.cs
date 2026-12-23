@@ -182,15 +182,21 @@ public sealed class HomeFeedService
             return found.Where(item => !hidden.Contains(item.Id)).Take(VideoLimit).ToList();
         });
 
-        var nextUpTask = Task.Run(() => _tv.GetNextUp(new NextUpQuery
+        var nextUpTask = Task.Run(() =>
         {
-            User = user,
-            Limit = VideoLimit,
-            NextUpDateCutoff = now - NextUpCutoff,
-            EnableResumable = false,
-            EnableRewatching = false,
-            EnableTotalRecordCount = false,
-        }, CardLookupOptions).Items);
+            var found = _tv.GetNextUp(new NextUpQuery
+            {
+                User = user,
+                Limit = VideoLimit,
+                NextUpDateCutoff = now - NextUpCutoff,
+                EnableResumable = false,
+                EnableRewatching = false,
+                EnableTotalRecordCount = false,
+            }, CardLookupOptions).Items;
+            if (!_continueWatching.Enabled) return found;
+            var held = _rule.HeldShows(user.Id, found.OfType<Episode>().Select(episode => episode.SeriesId));
+            return found.Where(item => item is not Episode episode || !held.Contains(episode.SeriesId)).ToList();
+        });
 
         var recentlyPlayedTask = Task.Run(() => _library.GetItemList(new InternalItemsQuery(user)
         {
