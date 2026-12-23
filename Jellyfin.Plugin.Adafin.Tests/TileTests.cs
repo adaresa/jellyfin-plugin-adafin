@@ -374,6 +374,32 @@ public sealed class TileTests : IDisposable
     }
 
     [Fact]
+    public async Task PageCountsSurviveARestart()
+    {
+        var path = Chapter("counted.cbz", (720, 1000), (720, 1000));
+        var opened = Chapter("opened.cbz", (720, 1000));
+        var (item, other) = (Guid.NewGuid(), Guid.NewGuid());
+        var cache = NewCache(100_000_000);
+        using (var service = new TileService(cache, 1, NullLogger.Instance))
+        {
+            Assert.Equal(2, service.Facts(item, path)!.Pages);
+            await service.LayoutAsync(other, opened, CancellationToken.None); // a new chapter rendered ahead is counted too
+        }
+
+        // The same size and time but no longer a chapter: only a count kept from before can answer.
+        foreach (var file in new[] { path, opened })
+        {
+            var modified = File.GetLastWriteTimeUtc(file);
+            File.WriteAllBytes(file, new byte[new FileInfo(file).Length]);
+            File.SetLastWriteTimeUtc(file, modified);
+        }
+        File.AppendAllText(Path.Combine(cache.Root, "page-counts.txt"), $"{TileCache.Name(item, ChapterArchive.Version(path))} 9"); // cut short by a crash
+        using var restarted = new TileService(cache, 1, NullLogger.Instance);
+        Assert.Equal(2, restarted.Facts(item, path)!.Pages);
+        Assert.Equal(1, restarted.Facts(other, opened)!.Pages);
+    }
+
+    [Fact]
     public async Task AnOpenTileSurvivesEviction()
     {
         var path = Chapter("evicted.cbz", (720, 1000));
