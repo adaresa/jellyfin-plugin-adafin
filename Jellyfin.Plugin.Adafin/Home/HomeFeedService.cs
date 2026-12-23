@@ -52,6 +52,12 @@ public sealed class HomeFeedService
 
     private static DtoOptions LeanOptions => new(false) { EnableImages = false, EnableUserData = false };
 
+    /// <summary>
+    /// For lookups whose items become cards: Jellyfin leaves an item's pictures out when it is read without images,
+    /// and <see cref="CardOptions"/> cannot bring them back.
+    /// </summary>
+    private static DtoOptions CardLookupOptions => new(false) { EnableImages = true, EnableUserData = false };
+
     private readonly ILibraryManager _library;
     private readonly ITVSeriesManager _tv;
     private readonly IUserDataManager _userData;
@@ -169,7 +175,7 @@ public sealed class HomeFeedService
                 AncestorIds = VisibleLibraries(user, latestExcludes),
                 // The rule filters before the limit, as it does for Jellyfin's Resume route.
                 Limit = _continueWatching.Enabled ? null : VideoLimit,
-                DtoOptions = LeanOptions,
+                DtoOptions = CardLookupOptions,
             });
             if (!_continueWatching.Enabled) return found;
             var hidden = _rule.Hidden(user.Id, found.Select(item => (item.Id, (item as Episode)?.SeriesId)).ToArray());
@@ -184,7 +190,7 @@ public sealed class HomeFeedService
             EnableResumable = false,
             EnableRewatching = false,
             EnableTotalRecordCount = false,
-        }, LeanOptions).Items);
+        }, CardLookupOptions).Items);
 
         var recentlyPlayedTask = Task.Run(() => _library.GetItemList(new InternalItemsQuery(user)
         {
@@ -239,7 +245,7 @@ public sealed class HomeFeedService
             MinDateCreated = now - HomeMerge.NewMaxAge,
             AncestorIds = followed,
             Limit = LatestLimit,
-            DtoOptions = LeanOptions,
+            DtoOptions = CardLookupOptions,
         });
         var manhwa = await manhwaTask.ConfigureAwait(false);
 
