@@ -18,6 +18,9 @@ public static class CapabilitiesDocument
     /// <summary>The Home feed API this plugin serves.</summary>
     public const int HomeApi = 1;
 
+    /// <summary>The notifications API this plugin serves.</summary>
+    public const int NotificationsApi = 1;
+
     /// <summary>Feature names this plugin serves itself.</summary>
     public static readonly IReadOnlyList<string> OwnFeatures = ["seerr"];
 
@@ -46,6 +49,9 @@ public static class CapabilitiesDocument
                 ["unhide"] = "home/continue/unhide",
             };
         }
+        // And notifications.
+        if (config.NotificationsEnabled)
+            features["notifications"] = new JsonObject { ["api"] = NotificationsApi, ["base"] = "notifications" };
         return new JsonObject
         {
             ["schema"] = Schema,

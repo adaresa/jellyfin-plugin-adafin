@@ -106,6 +106,18 @@ public sealed class ContinueRule
     }
 
     /// <summary>
+    /// Whether the user is watching <paramref name="show"/>: an episode of it is played or qualified. Where the rule
+    /// is off nothing qualifies, so an unfinished episode counts instead.
+    /// </summary>
+    public bool Watching(User user, Guid show, bool ruleEnabled)
+    {
+        if (Exists(user, show, null, query => query.IsPlayed = true)) return true;
+        if (!ruleEnabled) return Exists(user, show, null, query => query.IsResumable = true);
+        var qualified = _tracker.Qualified(user.Id).ToArray();
+        return qualified.Length > 0 && Exists(user, show, null, query => query.ItemIds = qualified);
+    }
+
+    /// <summary>
     /// The rule itself. An item <paramref name="pending"/> is left out unless it is an episode of a show the user is
     /// already watching: one with another episode shown in the same row, or, by <paramref name="watching"/>, another
     /// episode played or qualified for the user.

@@ -378,6 +378,8 @@ public sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptio
     {
         if (!Request.Headers.TryGetValue(Header, out var user)) return Task.FromResult(AuthenticateResult.NoResult());
         var identity = new ClaimsIdentity([new Claim("Jellyfin-UserId", user.ToString())], Scheme.Name);
+        if (Request.Headers.TryGetValue("X-Test-Device", out var device)) identity.AddClaim(new Claim("Jellyfin-DeviceId", device.ToString()));
+        if (Request.Headers.ContainsKey("X-Test-Admin")) identity.AddClaim(new Claim(ClaimTypes.Role, "Administrator"));
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
     }
 }

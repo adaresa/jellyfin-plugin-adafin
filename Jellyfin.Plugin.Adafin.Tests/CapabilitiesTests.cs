@@ -112,6 +112,15 @@ public sealed class CapabilitiesTests
     }
 
     [Fact]
+    public void NotificationsAreAdvertisedOnceSwitchedOn()
+    {
+        Assert.False(Features(new PluginConfiguration()).ContainsKey("notifications"));
+        var feature = Features(new PluginConfiguration { NotificationsEnabled = true })["notifications"]!;
+        Assert.Equal(1, (int)feature["api"]!);
+        Assert.Equal("notifications", (string)feature["base"]!);
+    }
+
+    [Fact]
     public void HomeIsOffByDefaultAndSwitchedOnIsApiOneWithItsRoutesRelativeToTheDocument()
     {
         Assert.Null(Features(new PluginConfiguration())["home"]);

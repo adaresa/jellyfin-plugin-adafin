@@ -17,6 +17,10 @@ Each has its own switch under **Dashboard > Plugins > Adafin**.
   the caller, with "Remove from Continue" shared by every device. Includes manhwa when that is on, and follows the
   Continue Watching rule. Hides live in `data/adafin/home-hides.json`. Contract:
   [docs/api.md](docs/api.md#home-feed).
+- **Notifications** (off by default): phone notifications for new episodes of shows people watch, new manhwa chapters
+  they read, and their requests. Each person chooses what they get in the app. Titles pass through Expo's push service
+  and Apple or Google. Phones and choices live in `data/adafin/notifications.json`. Rules, contract and the Seerr
+  webhook: [docs/api.md](docs/api.md#notifications).
 
 ## Install
 
