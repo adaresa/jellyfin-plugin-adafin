@@ -37,6 +37,12 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// <summary>Serve Home's Continue and New for you feeds and advertise them. Off, their routes answer 404.</summary>
     public bool HomeEnabled { get; set; }
 
+    /// <summary>
+    /// Send phone notifications (new episodes, movies and chapters, and requests) and advertise them. Their text goes
+    /// through Expo's push service to Apple and Google. Off, the routes answer 404 and nothing is sent.
+    /// </summary>
+    public bool NotificationsEnabled { get; set; }
+
     /// <summary>Pages rendered at the same time, 1 to 4 (each holds one page: ~40 MB typical, ~270 MB at the limits). Read at start.</summary>
     public int ManhwaRenderThreads { get; set; } = 2;
 

@@ -57,9 +57,9 @@ public sealed class HomeController(IUserManager userManager, HomeFeedService fee
     {
         if (!enabled.Enabled) return NotFound();
         if (Caller() is not { } user) return Unauthorized();
-        if (await Body(cancellationToken).ConfigureAwait(false) is not { } body
-            || HomeHides.TitleKey(Text(body, "titleKey")) is not { } titleKey
-            || Text(body, "key") is not { Length: > 0 and <= HomeHides.MaxKeyLength } key)
+        if (await JsonBody.ObjectAsync(Request, MaxBody, cancellationToken).ConfigureAwait(false) is not { } body
+            || HomeHides.TitleKey(JsonBody.Text(body, "titleKey")) is not { } titleKey
+            || JsonBody.Text(body, "key") is not { Length: > 0 and <= HomeHides.MaxKeyLength } key)
             return BadRequest();
         DateTime? activityAt = null;
         if (body.TryGetProperty("activityAt", out var activity) && activity.ValueKind != JsonValueKind.Null)
@@ -81,8 +81,8 @@ public sealed class HomeController(IUserManager userManager, HomeFeedService fee
     {
         if (!enabled.Enabled) return NotFound();
         if (Caller() is not { } user) return Unauthorized();
-        if (await Body(cancellationToken).ConfigureAwait(false) is not { } body
-            || HomeHides.TitleKey(Text(body, "titleKey")) is not { } titleKey)
+        if (await JsonBody.ObjectAsync(Request, MaxBody, cancellationToken).ConfigureAwait(false) is not { } body
+            || HomeHides.TitleKey(JsonBody.Text(body, "titleKey")) is not { } titleKey)
             return BadRequest();
         hides.Unhide(user.Id, titleKey);
         return NoContent();
@@ -107,28 +107,5 @@ public sealed class HomeController(IUserManager userManager, HomeFeedService fee
     {
         Response.Headers.CacheControl = "private, no-cache";
         return Content(document, MediaTypeNames.Application.Json);
-    }
-
-    private static string? Text(JsonElement body, string name) =>
-        body.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-
-    /// <summary>The request's JSON object, read here so the host's JSON settings never change the contract; null when not one.</summary>
-    private async Task<JsonElement?> Body(CancellationToken cancellationToken)
-    {
-        var buffer = new byte[MaxBody + 1];
-        var length = 0;
-        int read;
-        while (length < buffer.Length && (read = await Request.Body.ReadAsync(buffer.AsMemory(length), cancellationToken).ConfigureAwait(false)) > 0)
-            length += read;
-        if (length == 0 || length > MaxBody) return null;
-        try
-        {
-            using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
-            return document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.Clone() : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
     }
 }

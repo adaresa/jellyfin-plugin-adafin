@@ -107,6 +107,16 @@
               <div class="fieldDescription checkboxFieldDescription">The app loads Continue and New for you in one request each instead of merging several Jellyfin calls, and "Remove from Continue" applies on every device. Includes manhwa when it is on, and follows the Continue Watching rule.</div>
             </div>
           </div>
+          <div class="verticalSection">
+            <h2 class="sectionTitle">Notifications</h2>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="NotificationsEnabled" type="checkbox" is="emby-checkbox" />
+                <span>Send phone notifications</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">Tells people about new episodes of shows they watch, new chapters of manhwa they read, and their requests. Each person chooses what they get in the app. Titles pass through Expo's push service (exp.host) and Apple or Google on their way to the phone. Requests need a webhook in Seerr: see the plugin's API docs.</div>
+            </div>
+          </div>
           <div>
             <button is="emby-button" type="submit" class="raised button-submit block emby-button">
               <span>Save</span>
@@ -175,6 +185,7 @@
             field('WebHookLibraries').value = config.WebHookLibraries || '';
             field('ManhwaRowsGrouped').checked = config.ManhwaRowsGrouped;
             field('HomeEnabled').checked = config.HomeEnabled;
+            field('NotificationsEnabled').checked = config.NotificationsEnabled;
             Dashboard.hideLoadingMsg();
           });
         });
@@ -194,6 +205,7 @@
             config.ManhwaPreRender = field('ManhwaPreRender').checked;
             config.ManhwaCacheSizeGb = Math.max(1, parseInt(field('ManhwaCacheSizeGb').value, 10) || 10);
             config.HomeEnabled = field('HomeEnabled').checked;
+            config.NotificationsEnabled = field('NotificationsEnabled').checked;
             config.ManhwaRenderThreads = Math.min(4, Math.max(1, parseInt(field('ManhwaRenderThreads').value, 10) || 2));
             config.WebHookEnabled = field('WebHookEnabled').checked;
             config.WebHookLibraries = field('WebHookLibraries').value.trim();

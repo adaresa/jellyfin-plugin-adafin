@@ -1,8 +1,11 @@
+using Jellyfin.Plugin.Adafin.Api;
 using Jellyfin.Plugin.Adafin.ContinueWatching;
 using Jellyfin.Plugin.Adafin.Home;
 using Jellyfin.Plugin.Adafin.Manhwa;
+using Jellyfin.Plugin.Adafin.Notifications;
 using Jellyfin.Plugin.Adafin.Web;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Events;
 using MediaBrowser.Controller.Events.Session;
@@ -77,5 +80,22 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<HomeHides>>()));
         services.AddSingleton<HomeFeedService>();
+
+        // Notifications: library changes and reported requests are queued, and one worker decides and sends.
+        services.AddSingleton(new NotificationSwitch(
+            () => Plugin.CurrentConfiguration.NotificationsEnabled,
+            () => CapabilitiesDocument.SeerrUrl(Plugin.CurrentConfiguration.SeerrUrl) is not null));
+        services.AddSingleton(provider => new NotificationStore(
+            Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath, "adafin", "notifications.json"),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<NotificationStore>>()));
+        services.AddSingleton(provider => new ExpoPush(
+            () => provider.GetRequiredService<IHttpClientFactory>().CreateClient(NamedClient.Default),
+            provider.GetRequiredService<NotificationStore>(),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<ExpoPush>>()));
+        services.AddSingleton<NotificationAudience>();
+        services.AddSingleton<NotificationService>();
+        services.AddHostedService(provider => provider.GetRequiredService<NotificationService>());
     }
 }

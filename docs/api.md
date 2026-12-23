@@ -28,6 +28,7 @@ carries user data, credentials or anything secret.
 | `features.seerr.url` | The admin's Seerr URL: absolute `http` or `https`, no credentials, query or fragment, no trailing slash. Absent when not set or not valid. |
 | `features.manhwa` | Manhwa api 2 ([below](#manhwa-api-2)) when the admin has switched it on: `{ "api": 2, "base": "manhwa" }`. |
 | `features.home` | The Home feed ([below](#home-feed)) when the admin has switched it on: `{ "api": 1, "continue": "home/continue", "new": "home/new", "hide": "home/continue/hide", "unhide": "home/continue/unhide" }`. |
+| `features.notifications` | Phone notifications ([below](#notifications)) when the admin has switched them on: `{ "api": 1, "base": "notifications" }`. |
 | any other `features.*` | **External features**, set by the admin as a JSON object (below). |
 
 **404** when the admin has switched capabilities off, or on a server without this plugin. Clients treat 404 as
@@ -56,7 +57,7 @@ an object, or that repeats a name at any depth, is ignored whole. A feature this
 `seerr`) is never taken from here: an external entry of that name is always dropped, even while the plugin's own
 Seerr URL is unset. The document is public: never put keys or tokens here.
 
-With manhwa or Home switched on, the plugin's `manhwa` or `home` entry likewise wins over an external one.
+With manhwa, Home or notifications switched on, the plugin's `manhwa`, `home` or `notifications` entry likewise wins over an external one.
 Switched off, an external entry of that name is copied as is, like any other.
 
 ## Manhwa api 2
@@ -405,3 +406,101 @@ other players):
   refuses it).
 - Any other request, and any failure, is Jellyfin's response as it is. Chapters that are a series of their own (a
   CBZ at the library's root) stay as they are.
+
+## Notifications
+
+Phone notifications: new episodes and movies, new manhwa chapters, and requests. The plugin decides who hears of what
+and sends through [Expo's push service](https://docs.expo.dev/push-notifications/sending-notifications/), which passes
+messages on to Apple and Google, so titles leave the server. Off by default; every route but signing a phone out is
+**404** while off.
+
+Routes are under `/adafin/v1/notifications/` (the capability's `base`) and need Jellyfin's normal authentication.
+Everything is the caller's own. **503** means the choice or phone could not be saved.
+
+### What is sent, and when
+
+- **A new episode** goes to people who favorited the show or are watching it (an episode played, or in Continue
+  Watching by [its rule](../README.md#continue-watching)), and to people who asked for everything new.
+- **A new movie** goes only to people who asked for everything new, off by default.
+- **A new chapter** goes to people who have finished another chapter of the series and are not past the new one.
+- **A request** goes to whoever made it, when it is ready, approved or declined.
+- Nobody hears of a title they cannot open, or have already watched or read.
+- New items wait until nothing was added for 3 minutes (15 at most), so metadata is there and a season is one message.
+  A series just told about waits an hour before the next message. More than three shows, movies or manhwa series at
+  once become one message.
+- An item that returns within a week of being removed or told about (a better file, a drive that was away) is not new.
+- A request that is ready and the same title's arrival within 6 hours are told once.
+- A phone signed out of Jellyfin in the dashboard, or whose app was removed, gets nothing more.
+
+### `POST notifications/device`
+
+`{ "token": "ExponentPushToken[…]", "deviceId": "…", "capabilities": { "channels": 1, "categories": 1 } }`, **204**.
+Registers the phone for the caller, in place of anyone registered on it before. `deviceId` is the one the app signs in
+to Jellyfin with; another one is **400**. `capabilities` says what the app has set up; without `channels` no Android
+channel is named, without `categories` no buttons.
+
+`DELETE notifications/device/{deviceId}` forgets it, **204** whether or not it was known. It works while notifications
+are off.
+
+### `GET notifications/mine`
+
+The caller's choices, which follow the account on every phone. Every change below answers with the same document.
+
+```json
+{
+  "pause": { "until": "2026-12-24T09:00:00Z" },
+  "events": [{ "key": "itemAdded", "family": "new-content", "enabled": false }],
+  "libraries": [{ "id": "…", "name": "Shows", "enabled": true }],
+  "follow": { "favorites": true, "started": true },
+  "mutedShows": [{ "id": "…", "name": "A Show" }]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `pause` | `null` when not paused; without `until`, paused until turned back on. News during a pause is not kept. |
+| `events` | Only those that can reach the caller: `itemAdded` (everything new), `chapterAdded` (with manhwa on) and `seerrRequests` (with a Seerr URL set). |
+| `libraries` | The caller's movie and show libraries. Turned off, `itemAdded` skips them; followed shows still arrive. |
+| `mutedShows` | Shows and manhwa series turned off. |
+
+- `PUT notifications/mine`: `{ "events": { "itemAdded": true }, "mutedLibraries": ["…"], "follow": { "favorites": true, "started": true } }`.
+  A missing field or event keeps its value; unknown events are ignored.
+- `POST notifications/mine/pause`: `{ "hours": 8 }`, or `null` until turned back on. `DELETE` ends it.
+- `POST notifications/mine/shows/{id}/mute`, and `DELETE`: one show or manhwa series.
+
+### Messages
+
+`data` says what a tap opens: `{ "type": "Movie", "id" }`, `{ "type": "Episode", "id"?, "seriesId", "seasonIndex"? }`
+or `{ "type": "Chapter", "seriesId" }`; empty for a message about several titles. The Android channel is the family
+(`new-content`, `requests`). The button category is `episode` (pause, turn this series off) for one series' news,
+else `general` (pause).
+
+### `POST notifications/requests`
+
+For request services, with a **Jellyfin API key** or an administrator's token:
+
+`{ "event": "MEDIA_AVAILABLE", "userId": "…", "title": "…", "mediaType": "movie", "itemId": "…" }`, **204**.
+
+`event` is `MEDIA_AVAILABLE`, `MEDIA_APPROVED` or `MEDIA_DECLINED`; others are taken and ignored. `userId` is the
+requester's Jellyfin id; without one nobody is told. `mediaType` is `movie`, `tv` or `manhwa`, and `itemId` the
+movie, show or series folder in Jellyfin, when it is there.
+
+**Seerr:** under Settings > Notifications > Webhook, set the URL to
+`http://<jellyfin>:8096/adafin/v1/notifications/requests`, the authorization header to
+`MediaBrowser Token="<a Jellyfin API key>"`, the types to Request Approved, Request Declined and Request Available,
+and the payload to:
+
+```json
+{
+  "event": "{{notification_type}}",
+  "userId": "{{requestedBy_jellyfinUserId}}",
+  "title": "{{subject}}",
+  "mediaType": "{{media_type}}",
+  "itemId": "{{media_jellyfinMediaId}}"
+}
+```
+
+### `GET notifications/status`
+
+For an administrator or API key: `{ "people", "devices", "accepted", "delivered", "failed", "lastError" }`. The counts
+are since Jellyfin started; `delivered` means Apple or Google took the message, known about 15 minutes after sending.
