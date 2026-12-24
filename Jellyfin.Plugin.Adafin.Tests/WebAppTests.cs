@@ -131,6 +131,22 @@ public sealed class WebAppTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AVideoOrPictureIsServedInParts()
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/adafin/web/app/assets/picture.abc.png");
+        request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(1, 2);
+        using var part = await _client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.PartialContent, part.StatusCode);
+        Assert.Equal(Picture[1..3], await part.Content.ReadAsByteArrayAsync());
+
+        // Not text, which is stored gzipped: a part of that is no use to anyone.
+        using var script = new HttpRequestMessage(HttpMethod.Get, "/adafin/web/app" + ScriptPath);
+        script.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(1, 2);
+        using var whole = await _client.SendAsync(script);
+        Assert.Equal(HttpStatusCode.OK, whole.StatusCode);
+    }
+
+    [Fact]
     public async Task BelowABaseUrlTheBuildNamesItsRealAddress()
     {
         for (var visit = 0; visit < 2; visit++)
