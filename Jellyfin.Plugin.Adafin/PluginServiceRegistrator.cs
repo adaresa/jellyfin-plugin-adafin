@@ -3,6 +3,7 @@ using Jellyfin.Plugin.Adafin.ContinueWatching;
 using Jellyfin.Plugin.Adafin.Home;
 using Jellyfin.Plugin.Adafin.Manhwa;
 using Jellyfin.Plugin.Adafin.Notifications;
+using Jellyfin.Plugin.Adafin.Seerr;
 using Jellyfin.Plugin.Adafin.Web;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Common.Net;
@@ -64,6 +65,10 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
             () => Plugin.CurrentConfiguration.WebAppEnabled));
         services.AddSingleton(WebApp.Embedded());
         services.AddSingleton<IStartupFilter, HookInjection>();
+        // Only the browser app needs this way to Seerr, so it is closed while that app is.
+        services.AddSingleton(new SeerrRelay(
+            () => Plugin.CurrentConfiguration.WebAppEnabled ? CapabilitiesDocument.SeerrUrl(Plugin.CurrentConfiguration.SeerrUrl) : null,
+            SeerrRelay.CreateClient()));
 
         // One card per title in Jellyfin's own home rows (Continue Watching and Reading, Recently Added in manhwa),
         // for every client, switched per call.
