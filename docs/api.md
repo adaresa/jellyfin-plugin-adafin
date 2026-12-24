@@ -246,7 +246,7 @@ The Adafin app built for a browser, served at **`/adafin/web/app`** (below any b
   `/adafin/v1/seerr/api/v1/…`: the same paths and JSON as Seerr's own API, passed on to the admin's Seerr URL. Only
   for a signed-in Jellyfin user (**401** otherwise), only the calls the app makes (**404** for any other), and only
   while the app is on and a Seerr URL is set (**404**). Bodies are at most 64 KiB (**413**); **502** when Seerr does
-  not answer, or answers with anything but JSON.
+  not answer, or answers with anything but JSON, as a gateway in front of it that wants extra headers does.
 - **Seerr's session** stays in cookies of that route: `HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS, and named
   after the Jellyfin user, so they are sent to Seerr for nobody else. A reloaded page is still signed in, and no
   password is kept. `DELETE /adafin/v1/seerr/session` drops them (**204**, anonymous: it only clears the caller's
