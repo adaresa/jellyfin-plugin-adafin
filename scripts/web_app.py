@@ -8,6 +8,7 @@
 import argparse
 import gzip
 import json
+import os
 import subprocess
 import tempfile
 import zipfile
@@ -41,10 +42,14 @@ def pack(folder):
 def build():
     source = json.loads((ROOT / "web-app.json").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory() as folder:
+        # The app shows the commit it was built from. GitHub's variables name this repository's commit,
+        # and an earlier build's cache in the usual temporary folder names an older one.
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GITHUB_")}
+        environment |= {"EXPO_PUBLIC_GIT_BRANCH": "main", "TMPDIR": folder}
         app, output = Path(folder) / "app", Path(folder) / "web"
 
         def run(*command):
-            subprocess.run(command, cwd=app, check=True)
+            subprocess.run(command, cwd=app, env=environment, check=True)
 
         app.mkdir()
         run("git", "init", "--quiet")
