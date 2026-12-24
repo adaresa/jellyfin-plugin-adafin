@@ -23,6 +23,20 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # The Adafin app for browsers, built once for each version web-app.json names.
+      - uses: actions/cache@v4
+        id: web-app
+        with:
+          path: Jellyfin.Plugin.Adafin/Web/adafin-web-app.zip
+          key: web-app-${{ hashFiles('web-app.json', 'scripts/web_app.py') }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: steps.web-app.outputs.cache-hit != 'true'
+        with:
+          bun-version: "1.4.4"
+      - name: Build the web app
+        if: steps.web-app.outputs.cache-hit != 'true'
+        run: python3 scripts/web_app.py build
+
       # --locked-mode fails when a package would resolve differently from packages.lock.json.
       - name: Restore
         run: dotnet restore --locked-mode

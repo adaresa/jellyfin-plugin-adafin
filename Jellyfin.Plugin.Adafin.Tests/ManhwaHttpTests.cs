@@ -110,7 +110,8 @@ public sealed class ManhwaHttpTests : IAsyncLifetime
             new TileCache(Path.Combine(_directory, "tiles"), () => 1L << 30, TimeProvider.System, NullLogger.Instance), 2, NullLogger.Instance));
         builder.Services.AddSingleton(new ManhwaSwitch(() => _enabled, () => false));
         builder.Services.AddSingleton(library);
-        builder.Services.AddSingleton(new WebSwitch(() => _enabled, () => _hook, () => _hookLibraries));
+        builder.Services.AddSingleton(new WebSwitch(() => _enabled, () => _hook, () => _hookLibraries, () => false));
+        builder.Services.AddSingleton(new WebApp(() => null));
         builder.Services.AddControllers().AddApplicationPart(typeof(ManhwaController).Assembly);
         _app = builder.Build();
         _app.UseAuthentication();

@@ -1,5 +1,6 @@
 bin/
 obj/
 dist/
+Jellyfin.Plugin.Adafin/Web/adafin-web-app.zip
 .vs/
 *.user

@@ -56,11 +56,13 @@ public sealed class PluginServiceRegistrator : IPluginServiceRegistrator
         services.AddSingleton<ManhwaCatalog>();
         services.AddHostedService<ManhwaWatcher>();
 
-        // Adafin web: the manhwa page, and the hook's script tag in Jellyfin web's page, switched per request.
+        // Adafin web: the app's browser build, the manhwa page, and the hook's script tag in Jellyfin web's page, switched per request.
         services.AddSingleton(new WebSwitch(
             () => Plugin.CurrentConfiguration.ManhwaEnabled,
             () => Plugin.CurrentConfiguration.WebHookEnabled,
-            () => Plugin.CurrentConfiguration.WebHookLibraries));
+            () => Plugin.CurrentConfiguration.WebHookLibraries,
+            () => Plugin.CurrentConfiguration.WebAppEnabled));
+        services.AddSingleton(WebApp.Embedded());
         services.AddSingleton<IStartupFilter, HookInjection>();
 
         // One card per title in Jellyfin's own home rows (Continue Watching and Reading, Recently Added in manhwa),

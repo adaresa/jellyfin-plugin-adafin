@@ -64,4 +64,10 @@ public sealed class PluginConfiguration : BasePluginConfiguration
     /// their Recently Added lists series instead of chapters. Applies while manhwa is on.
     /// </summary>
     public bool ManhwaRowsGrouped { get; set; } = true;
+
+    /// <summary>
+    /// Serve the Adafin app's browser build at <c>adafin/web/app</c>. Off, its address answers 404. Jellyfin web
+    /// stays as it is either way.
+    /// </summary>
+    public bool WebAppEnabled { get; set; }
 }

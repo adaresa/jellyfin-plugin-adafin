@@ -80,6 +80,9 @@ Contract: [docs/api.md](docs/api.md#manhwa-api-2).
 
 ### Adafin web
 
+**Serve the Adafin app for browsers** (off by default, unfinished) puts the Adafin app at `/adafin/web/app` on the
+Jellyfin server, with its own sign-in. Jellyfin web stays as it is.
+
 Jellyfin web's own book reader fits each whole page to the screen's height, which leaves tall webtoon strips
 unreadable. With manhwa on, the plugin serves a manhwa page at `/adafin/web/manhwa/` on the Jellyfin server: a
 library with Continue reading, a page per series with its chapters, and a vertical-scroll reader. It works on
@@ -114,6 +117,7 @@ Needs the .NET 10 SDK.
 
 ```sh
 dotnet test -c Release
+python3 scripts/web_app.py build             # optional: the app for browsers, needs Bun
 python3 scripts/release.py package 0.0.0.1   # dist/adafin-0.0.0.1.zip
 ```
 

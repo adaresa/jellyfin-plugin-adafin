@@ -17,7 +17,7 @@ namespace Jellyfin.Plugin.Adafin.Api;
 public sealed record LocationDto(string View, string? SeriesId = null, string? ChapterId = null);
 
 /// <summary>
-/// Adafin web (<c>docs/api.md</c>): the manhwa page and the hook Jellyfin web loads, both static and anonymous since
+/// Adafin web (<c>docs/api.md</c>): the app's browser build, the manhwa page and the hook Jellyfin web loads, all static and anonymous since
 /// they hold no data, and the hook's lookup, which needs Jellyfin's auth like everything the page reads.
 /// </summary>
 [ApiController]
@@ -25,8 +25,28 @@ public sealed class WebController(
     IUserManager userManager,
     ILibraryManager libraryManager,
     ManhwaCatalog catalog,
-    WebSwitch web) : ControllerBase
+    WebSwitch web,
+    WebApp app) : ControllerBase
 {
+    /// <summary>The Adafin app in a browser: its files, and its page at every address inside it.</summary>
+    [HttpGet(WebApp.Route + "/{**path}")]
+    [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status304NotModified)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public IActionResult GetApp([FromRoute] string? path)
+    {
+        if (!web.AppEnabled || app.Find(path, Request.PathBase.Value ?? string.Empty) is not { } file) return NotFound();
+        var gzip = file.Gzipped && Request.GetTypedHeaders().AcceptEncoding
+            .Any(encoding => encoding.Value.Equals("gzip", StringComparison.OrdinalIgnoreCase) && encoding.Quality is not 0);
+        Response.Headers.CacheControl = file.Immutable ? "public, max-age=31536000, immutable" : "no-cache";
+        if (file.Gzipped) Response.Headers.Vary = "Accept-Encoding";
+        if (gzip) Response.Headers.ContentEncoding = "gzip";
+        PageHeaders(file.ContentType);
+        return File(gzip || !file.Gzipped ? file.Content : WebApp.Unzip(file.Content), file.ContentType, lastModified: null,
+            entityTag: new EntityTagHeaderValue("\"" + file.Version + (gzip ? "-gzip" : "") + "\""));
+    }
+
     /// <summary>The manhwa page. Without its trailing slash it redirects, so the page's relative URLs resolve.</summary>
     [HttpGet("adafin/web/manhwa")]
     [AllowAnonymous]
@@ -101,13 +121,16 @@ public sealed class WebController(
     {
         if (WebAssets.Find(path) is not { } asset) return NotFound();
         Response.Headers.CacheControl = "no-cache";
-        Response.Headers.XContentTypeOptions = "nosniff";
-        if (path.EndsWith(".html", StringComparison.Ordinal))
-        {
-            // Only Jellyfin web's own pages may frame it (the hook's panel in the apps).
-            Response.Headers.ContentSecurityPolicy = "frame-ancestors 'self'";
-            Response.Headers["Referrer-Policy"] = "same-origin";
-        }
+        PageHeaders(asset.ContentType);
         return File(asset.Content, asset.ContentType, lastModified: null, entityTag: new EntityTagHeaderValue("\"" + asset.Version + "\""));
+    }
+
+    private void PageHeaders(string contentType)
+    {
+        Response.Headers.XContentTypeOptions = "nosniff";
+        if (!contentType.StartsWith("text/html", StringComparison.Ordinal)) return;
+        // Only Jellyfin web's own pages may frame it (the hook's panel in the apps).
+        Response.Headers.ContentSecurityPolicy = "frame-ancestors 'self'";
+        Response.Headers["Referrer-Policy"] = "same-origin";
     }
 }
