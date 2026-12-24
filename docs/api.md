@@ -242,6 +242,16 @@ The Adafin app built for a browser, served at **`/adafin/web/app`** (below any b
 - **Version:** `web-app.json` names the adafin-app commit. `python3 scripts/web_app.py build` builds and packs it
   into the plugin (needs git and Bun). A plugin built without it answers **404**.
 
+- **Requests:** Seerr answers no page on another address, so the app reaches it through
+  `/adafin/v1/seerr/api/v1/…`: the same paths and JSON as Seerr's own API, passed on to the admin's Seerr URL. Only
+  for a signed-in Jellyfin user (**401** otherwise), only the calls the app makes (**404** for any other), and only
+  while the app is on and a Seerr URL is set (**404**). Bodies are at most 64 KiB (**413**); **502** when Seerr does
+  not answer, or answers with anything but JSON.
+- **Seerr's session** stays in cookies of that route: `HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS, and named
+  after the Jellyfin user, so they are sent to Seerr for nobody else. A reloaded page is still signed in, and no
+  password is kept. `DELETE /adafin/v1/seerr/session` drops them (**204**, anonymous: it only clears the caller's
+  own cookies).
+
 ### The manhwa page
 
 A manhwa page for browsers, served by the plugin at **`/adafin/web/manhwa/`** (below any base path; outside
