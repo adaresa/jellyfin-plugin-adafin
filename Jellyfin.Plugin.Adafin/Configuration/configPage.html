@@ -76,6 +76,13 @@
           </div>
           <div class="verticalSection">
             <h2 class="sectionTitle">Adafin web</h2>
+            <div class="checkboxContainer checkboxContainer-withDescription">
+              <label class="emby-checkbox-label">
+                <input id="WebAppEnabled" type="checkbox" is="emby-checkbox" />
+                <span>Serve the Adafin app for browsers (unfinished)</span>
+              </label>
+              <div class="fieldDescription checkboxFieldDescription">At <code>adafin/web/app</code> on this server, with its own sign-in. Jellyfin web stays as it is.</div>
+            </div>
             <p class="fieldDescription">While manhwa is on, the plugin serves a manhwa page at <code>adafin/web/manhwa/</code> on this server: a library, series pages and a vertical-scroll reader, signed in with the browser's Jellyfin session.</p>
             <div class="checkboxContainer checkboxContainer-withDescription">
               <label class="emby-checkbox-label">
@@ -181,6 +188,7 @@
             field('ManhwaPreRender').checked = config.ManhwaPreRender;
             field('ManhwaCacheSizeGb').value = config.ManhwaCacheSizeGb;
             field('ManhwaRenderThreads').value = config.ManhwaRenderThreads;
+            field('WebAppEnabled').checked = config.WebAppEnabled;
             field('WebHookEnabled').checked = config.WebHookEnabled;
             field('WebHookLibraries').value = config.WebHookLibraries || '';
             field('ManhwaRowsGrouped').checked = config.ManhwaRowsGrouped;
@@ -207,6 +215,7 @@
             config.HomeEnabled = field('HomeEnabled').checked;
             config.NotificationsEnabled = field('NotificationsEnabled').checked;
             config.ManhwaRenderThreads = Math.min(4, Math.max(1, parseInt(field('ManhwaRenderThreads').value, 10) || 2));
+            config.WebAppEnabled = field('WebAppEnabled').checked;
             config.WebHookEnabled = field('WebHookEnabled').checked;
             config.WebHookLibraries = field('WebHookLibraries').value.trim();
             config.ManhwaRowsGrouped = field('ManhwaRowsGrouped').checked;

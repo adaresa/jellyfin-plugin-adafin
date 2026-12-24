@@ -39,7 +39,7 @@ public sealed class WebTests : IAsyncLifetime
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
-        builder.Services.AddSingleton(new WebSwitch(() => _manhwa, () => _hook, () => _libraries));
+        builder.Services.AddSingleton(new WebSwitch(() => _manhwa, () => _hook, () => _libraries, () => false));
         builder.Services.AddSingleton<ILogger<HookInjection>>(NullLogger<HookInjection>.Instance);
         builder.Services.AddSingleton<IStartupFilter, HookInjection>();
         _app = builder.Build();
@@ -224,14 +224,14 @@ public sealed class WebTests : IAsyncLifetime
     {
         Assert.Equal(["Manhwa", "Webtoons"], WebSwitch.Libraries(" Manhwa, ,Webtoons ,manhwa").Order(StringComparer.Ordinal));
         Assert.Empty(WebSwitch.Libraries(null));
-        var on = new WebSwitch(() => true, () => true, () => "Manhwa");
+        var on = new WebSwitch(() => true, () => true, () => "Manhwa", () => false);
         Assert.True(on.PageEnabled && on.HookEnabled);
         Assert.True(on.Covers([null, "manhwa "]));
         Assert.False(on.Covers(["Comics"]));
         // Manhwa off: neither. Hook off or no library: the page stays, the hook goes.
-        var manhwaOff = new WebSwitch(() => false, () => true, () => "Manhwa");
+        var manhwaOff = new WebSwitch(() => false, () => true, () => "Manhwa", () => false);
         Assert.False(manhwaOff.PageEnabled || manhwaOff.HookEnabled || manhwaOff.Covers(["Manhwa"]));
-        foreach (var hookOff in new[] { new WebSwitch(() => true, () => false, () => "Manhwa"), new WebSwitch(() => true, () => true, () => ", ") })
+        foreach (var hookOff in new[] { new WebSwitch(() => true, () => false, () => "Manhwa", () => false), new WebSwitch(() => true, () => true, () => ", ", () => false) })
             Assert.True(hookOff.PageEnabled && !hookOff.HookEnabled && !hookOff.Covers(["Manhwa"]));
     }
 
@@ -240,7 +240,7 @@ public sealed class WebTests : IAsyncLifetime
     {
         var anonymous = typeof(WebController).GetMethods()
             .Where(method => method.GetCustomAttribute<AllowAnonymousAttribute>() is not null).Select(method => method.Name);
-        Assert.Equal([nameof(WebController.GetPage), nameof(WebController.GetPageFile), nameof(WebController.GetHook)], anonymous);
+        Assert.Equal([nameof(WebController.GetApp), nameof(WebController.GetPage), nameof(WebController.GetPageFile), nameof(WebController.GetHook)], anonymous);
         Assert.NotNull(typeof(WebController).GetMethod(nameof(WebController.Locate))!.GetCustomAttribute<AuthorizeAttribute>());
     }
 }

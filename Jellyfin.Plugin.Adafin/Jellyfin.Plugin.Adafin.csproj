@@ -16,6 +16,8 @@
     <!-- Adafin web: the manhwa page and Jellyfin web's hook, served by path below adafin/web/. -->
     <None Remove="Web\Assets\**" />
     <EmbeddedResource Include="Web\Assets\**" LogicalName="adafin-web/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- The Adafin app for browsers, packed by scripts/web_app.py. Not in the repository: without it the plugin builds, and has no such page. -->
+    <EmbeddedResource Include="Web\adafin-web-app.zip" LogicalName="adafin-web-app.zip" Condition="Exists('Web\adafin-web-app.zip')" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Jellyfin.Plugin.Adafin.Tests" />

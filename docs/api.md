@@ -229,6 +229,21 @@ see it, and while the hook or manhwa is off. **401** without a signed-in user.
 
 ## Adafin web
 
+### The app
+
+The Adafin app built for a browser, served at **`/adafin/web/app`** (below any base path) while
+**Serve the Adafin app for browsers** is on. Off by default, and unfinished.
+
+- **Files:** `GET /adafin/web/app/{path}` is **anonymous**: the files hold no data, and the app signs in by itself.
+  A path without a file extension is an address inside the app and answers its page. Files with a hash in their name
+  are cached for good, the others are `no-cache` with an `ETag`. Text is sent gzipped.
+- **Base path:** the build is made for `/adafin/web/app`; below a base URL the plugin puts that in front of the
+  address wherever a file names it.
+- **Version:** `web-app.json` names the adafin-app commit. `python3 scripts/web_app.py build` builds and packs it
+  into the plugin (needs git and Bun). A plugin built without it answers **404**.
+
+### The manhwa page
+
 A manhwa page for browsers, served by the plugin at **`/adafin/web/manhwa/`** (below any base path; outside
 `/adafin/v1/`, as it is a page and not a route of this contract). It reads the same api 2 documents as the app: a
 library (Continue reading and every series), a series (where to resume and its chapters) and a vertical-scroll

@@ -3,10 +3,12 @@ namespace Jellyfin.Plugin.Adafin.Web;
 /// <summary>
 /// Adafin web's switches, read per call. The manhwa page is served while manhwa is on. The hook in Jellyfin web is
 /// on while the page is, the hook setting is on and at least one library is named; only items in a named library
-/// go to the page, and everything else stays Jellyfin web's own.
+/// go to the page, and everything else stays Jellyfin web's own. The app's browser build has a switch of its own.
 /// </summary>
-public sealed class WebSwitch(Func<bool> manhwaEnabled, Func<bool> hookEnabled, Func<string?> hookLibraries)
+public sealed class WebSwitch(Func<bool> manhwaEnabled, Func<bool> hookEnabled, Func<string?> hookLibraries, Func<bool> appEnabled)
 {
+    public bool AppEnabled => appEnabled();
+
     public bool PageEnabled => manhwaEnabled();
 
     public bool HookEnabled => PageEnabled && hookEnabled() && Libraries(hookLibraries()).Count > 0;
