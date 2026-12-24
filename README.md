@@ -1,6 +1,6 @@
 # Adafin plugin for Jellyfin
 
-Server features for the Adafin app. On a Jellyfin server without it, the app still plays video with the stock
+Server features for the [Adafin app](https://github.com/adaresa/adafin-app). On a Jellyfin server without it, the app still plays video with the stock
 API; the plugin adds what the app can only get from the server.
 
 Jellyfin 12 or newer. Licence: [MPL-2.0](LICENSE).
@@ -27,6 +27,10 @@ Each has its own switch under **Dashboard > Plugins > Adafin**.
 1. **Dashboard > Plugins > Repositories**, add
    `https://raw.githubusercontent.com/adaresa/jellyfin-plugin-adafin/main/manifest.json`.
 2. **Catalog**, install **Adafin**, then restart Jellyfin.
+3. **Dashboard > Plugins > Adafin**, switch on the features you want: all but the first are off after installing.
+
+Starting without a server? [docs/server-setup.md](docs/server-setup.md) goes from an empty machine to all of it:
+Jellyfin, HTTPS, the plugin, manhwa, requests and the app.
 
 **By hand:** unzip a release's `adafin-<version>.zip` into a folder under Jellyfin's `plugins` directory and
 restart. The zip's `meta.json` tells Jellyfin what the plugin is, so no repository is needed.

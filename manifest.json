@@ -2,8 +2,8 @@
   {
     "guid": "07f9d51f-020f-4b90-84b3-8e575fec0bea",
     "name": "Adafin",
-    "description": "Server features for the Adafin app: a capability document, opt-in manhwa from Books libraries, an opt-in Home feed and an opt-in Continue Watching rule.",
-    "overview": "Server features for the Adafin app: a capability document, opt-in manhwa from Books libraries, an opt-in Home feed and an opt-in Continue Watching rule.",
+    "description": "Server features for the Adafin app, each with its own switch: Home feeds, manhwa and comics from Books libraries, phone notifications, requests through Seerr and a Continue Watching rule.",
+    "overview": "Server features for the Adafin app, each with its own switch: Home feeds, manhwa and comics from Books libraries, phone notifications, requests through Seerr and a Continue Watching rule.",
     "owner": "adaresa",
     "category": "General",
     "versions": [
