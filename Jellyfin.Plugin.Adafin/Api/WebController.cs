@@ -43,8 +43,9 @@ public sealed class WebController(
         if (file.Gzipped) Response.Headers.Vary = "Accept-Encoding";
         if (gzip) Response.Headers.ContentEncoding = "gzip";
         PageHeaders(file.ContentType);
+        // Safari plays a video only from a server that answers for parts of it.
         return File(gzip || !file.Gzipped ? file.Content : WebApp.Unzip(file.Content), file.ContentType, lastModified: null,
-            entityTag: new EntityTagHeaderValue("\"" + file.Version + (gzip ? "-gzip" : "") + "\""));
+            entityTag: new EntityTagHeaderValue("\"" + file.Version + (gzip ? "-gzip" : "") + "\""), enableRangeProcessing: !file.Gzipped);
     }
 
     /// <summary>The manhwa page. Without its trailing slash it redirects, so the page's relative URLs resolve.</summary>
