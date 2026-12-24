@@ -17,8 +17,10 @@ services:
   jellyfin:
     image: jellyfin/jellyfin:12.4
     restart: unless-stopped
+    # Every port here is IPv4 only: Docker can pass IPv6 visitors on from a private address, and Jellyfin would
+    # take them for your home network, which it trusts more.
     ports:
-      - "8096:8096"
+      - "0.0.0.0:8096:8096"
     volumes:
       - ./jellyfin/config:/config
       - ./jellyfin/cache:/cache
@@ -29,8 +31,8 @@ services:
     image: caddy:2-alpine
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "0.0.0.0:80:80"
+      - "0.0.0.0:443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -47,6 +49,13 @@ services:
 
 volumes:
   caddy_data:
+
+# A fixed range, so that Jellyfin can be told to trust Caddy (below).
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 ```
 
 `Caddyfile` (it gets and renews the HTTPS certificates by itself):
@@ -70,6 +79,10 @@ docker compose up -d
 
 Open `http://<the computer's address>:8096`, follow Jellyfin's wizard, and add your movie and show libraries from
 `/media`. Finish the wizard before you open the server to the internet: until then, anyone who reaches it can.
+
+If you use Caddy, open **Dashboard > Networking**, put `172.30.0.0/24` in **Known proxies**, save and restart
+Jellyfin. Without it, everyone who comes through Caddy looks like your home network to Jellyfin. For the same reason,
+give your domain name only an IPv4 address (an A record, no AAAA record).
 
 ## 2. Install the plugin
 
@@ -118,7 +131,7 @@ The Read tab shows for everyone who can open that library.
 
 1. Open Seerr and sign in with your Jellyfin account. From inside the compose network, Jellyfin is
    `http://jellyfin:8096`. Seerr listens on the server itself only; without Caddy, change its port line to
-   `"5055:5055"` to reach it from other devices.
+   `"0.0.0.0:5055:5055"` to reach it from other devices.
 2. Put Seerr's public address, such as `https://seerr.example.com`, in **Seerr URL** in the plugin's settings. The
    app then shows requests, and Seerr stays signed in with the Jellyfin account.
 3. For a notification when a request is approved, declined or ready, add the webhook described in
